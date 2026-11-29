@@ -1,5 +1,11 @@
 # File commands
 
+## Input validation
+
+`reformat` requires an existing readable file or directory. `merge` checks every input and requires files; `quads` also
+requires a file. `hierarchy` and `sparql` accept readable local sources or HTTP(S) URLs. Required input arguments are
+validated before processing; output files do not have to exist yet. See [CLI input validation and errors](../app.md).
+
 ## Reformatting with context and indentation
 
 `kurra file reformat` accepts `--context` (short flag `-t`) as inline JSON or a path to a UTF-8 JSON context file.

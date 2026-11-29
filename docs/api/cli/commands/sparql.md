@@ -29,6 +29,17 @@ An explicit `query` subcommand is also available:
 kurra sparql query data.ttl 'SELECT * WHERE { ?s ?p ?o }'
 ```
 
+The source must be an existing readable local file/directory or a syntactically valid HTTP(S) URL. Local paths are
+validated before query execution. Remote URLs are preserved as entered, including query parameters:
+
+```shell
+kurra sparql query https://example.com/sparql 'ASK { ?s ?p ?o }'
+```
+
+The `db sparql` command requires an HTTP(S) endpoint URL. URL validation does not contact the endpoint; connection and
+authentication errors can still occur during execution. Input errors and execution failures use concise error panels
+without application tracebacks; see [CLI input validation and errors](../app.md).
+
 Use `kurra sparql --help`, `kurra sparql query --help`, or `kurra sparql validate --help` for command help.
 
 ## Command reference

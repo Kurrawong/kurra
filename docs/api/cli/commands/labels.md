@@ -1,5 +1,11 @@
 # Label commands
 
+## Input validation
+
+`find`, `get`, and `duplicates` require an existing readable file or directory. `context` requires an existing readable
+file. Invalid required input paths produce a usage error before label processing starts. See
+[CLI input validation and errors](../app.md) for details; optional label contexts retain their command-specific handling.
+
 ## Find duplicate names or descriptions
 
 Use `kurra labels duplicates` with an RDF file or directory to print a table of nodes with multiple distinct annotation
