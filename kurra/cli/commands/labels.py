@@ -24,7 +24,7 @@ app = typer.Typer(help="Labelling commands")
 
 @app.command(name="duplicates", help="Find nodes with distinct names or descriptions")
 def find_duplicate_labels_command(
-    p: Annotated[
+    file_or_dir: Annotated[
         Path,
         typer.Argument(exists=True, help="The RDF file or directory to scan"),
     ],
@@ -46,13 +46,13 @@ def find_duplicate_labels_command(
     """Print nodes with multiple distinct annotation literals as a table.
 
     Args:
-        p: The RDF file or directory to scan.
+        file_or_dir: The RDF file or directory to scan.
         names_or_descriptions: Check names (default) or descriptions.
         additional_annotation_predicates: Additional predicate IRIs, supplied by
             repeating the option.
     """
     duplicates = find_duplicate_labels(
-        p,
+        file_or_dir,
         names_or_descriptions,
         [URIRef(iri) for iri in additional_annotation_predicates or []],
     )
@@ -73,8 +73,8 @@ def find_duplicate_labels_command(
 
 @app.command(name="find", help="Find IRIs missing labels")
 def find_command(
-    f: str = typer.Argument(
-        ..., help="The RDF file to fine IRIs missing labels within"
+    file_or_dir: str = typer.Argument(
+        ..., help="The RDF file to find IRIs missing labels within"
     ),
     local_context: str = typer.Option(
         None,
@@ -86,20 +86,20 @@ def find_command(
     """Print every IRI in an RDF file or directory that is missing an `rdfs:label`.
 
     Args:
-        f: The RDF file or directory of RDF files to scan for IRIs missing labels.
+        file_or_dir: The RDF file or directory of RDF files to scan for IRIs missing labels.
         local_context: An RDF file or directory of files containing labels to check against, in addition to `f` itself.
     """
-    if Path(f).is_file() or Path(f).is_dir():
+    if Path(file_or_dir).is_file() or Path(file_or_dir).is_dir():
         if local_context is not None:
             if Path(local_context).is_file() or Path(local_context).is_dir():
-                for iri in find_missing_labels(Path(f), Path(local_context)):
+                for iri in find_missing_labels(Path(file_or_dir), Path(local_context)):
                     console.print(iri)
             else:
                 console.print(
                     "[red]If a value for local context is given, it must be an existing file or directory[/red]"
                 )
         else:
-            for iri in find_missing_labels(Path(f)):
+            for iri in find_missing_labels(Path(file_or_dir)):
                 console.print(iri)
     else:
         console.print(
@@ -112,8 +112,8 @@ def find_command(
     help="Gets labels for IRIs missing them from a given context or the KurrawongAI Semantic Background",
 )
 def get_command(
-    f: str = typer.Argument(
-        ..., help="The RDF file to fine IRIs missing labels within"
+    file_or_dir: str = typer.Argument(
+        ..., help="The RDF file with IRIs missing labels to get them for"
     ),
     local_context: str = typer.Option(
         None,
@@ -137,22 +137,22 @@ def get_command(
     """Fetch and print labels for IRIs that are missing them from a given context (`local_context`) or additional context (`additional_context`), by default the KurrawongAI Semantic Background.
 
     Args:
-        f: The RDF file or directory of RDF files to scan for IRIs missing labels.
+        file_or_dir: The RDF file or directory of RDF files to scan for IRIs missing labels.
         local_context: An RDF file or directory of files containing labels to check against, in addition to `f` itself.
         additional_context: A further RDF source (file, directory, or SPARQL endpoint) to fetch missing labels from.
         return_type: `graph` to output longturtle RDF, `table` for a printed table of IRIs and labels.
     """
     iris = []
-    if Path(f).is_file() or Path(f).is_dir():
+    if Path(file_or_dir).is_file() or Path(file_or_dir).is_dir():
         if local_context is not None:
             if Path(local_context).is_file() or Path(local_context).is_dir():
-                iris = find_missing_labels(Path(f), Path(local_context))
+                iris = find_missing_labels(Path(file_or_dir), Path(local_context))
             else:
                 console.print(
                     "[red]If a value for local context is given, it must be an existing file or directory[/red]"
                 )
         else:
-            iris = find_missing_labels(Path(f))
+            iris = find_missing_labels(Path(file_or_dir))
     else:
         console.print(
             "[red]The value for f must be an existing file or directory[/red]"

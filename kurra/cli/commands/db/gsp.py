@@ -116,7 +116,7 @@ def get_command(
 
 @app.command(name="put", help="Load content into a database graph")
 def put_command(
-    path: Path = typer.Argument(
+    file_or_dir: Path = typer.Argument(
         ..., help="The path of a file or directory of files to be uploaded."
     ),
     sparql_endpoint_url: str = typer.Argument(
@@ -143,7 +143,7 @@ def put_command(
     """Add content to a database graph. This will preserve all existing content. Use `post_command` if you wish to remove existing content.
 
     Args:
-        path: The path of a file or directory of files to upload.
+        file_or_dir: The path of a file or directory of files to upload.
         sparql_endpoint_url: SPARQL Endpoint URL. E.g. http://localhost:3030/ds
         graph_identifier: The IRI or URN of the graph to upload into. If not set, the default graph is targeted.
         username: Fuseki username, if the server requires authentication.
@@ -157,7 +157,7 @@ def put_command(
         try:
             console.print(
                 put(
-                    sparql_endpoint_url, path, graph_identifier, http_client=http_client
+                    sparql_endpoint_url, file_or_dir, graph_identifier, http_client=http_client
                 )
             )
         except Exception as err:
@@ -169,7 +169,7 @@ def put_command(
 
 @app.command(name="post", help="Add content to a database graph")
 def post_command(
-    path: Path = typer.Argument(
+    file_or_dir: Path = typer.Argument(
         ..., help="The path of a file or directory of files to be uploaded."
     ),
     sparql_endpoint_url: str = typer.Argument(
@@ -196,7 +196,7 @@ def post_command(
     """Add content to a database graph. This will remove all existing content. Use `put_command` if you wish to preserve existing content.
 
     Args:
-        path: The path of a file or directory of files to upload.
+        file_or_dir: The path of a file or directory of files to upload.
         sparql_endpoint_url: SPARQL Endpoint URL. E.g. http://localhost:3030/ds
         graph_identifier: The IRI or URN of the graph to upload into. If not set, the default graph is targeted.
         username: Fuseki username, if the server requires authentication.
@@ -210,7 +210,7 @@ def post_command(
         try:
             console.print(
                 post(
-                    sparql_endpoint_url, path, graph_identifier, http_client=http_client
+                    sparql_endpoint_url, file_or_dir, graph_identifier, http_client=http_client
                 )
             )
         except Exception as err:
@@ -314,7 +314,7 @@ def clear_command(
 
 @app.command(name="upload", help="Upload file(s) to a database")
 def upload_command(
-    path: Path = typer.Argument(
+    file_or_dir: Path = typer.Argument(
         ..., help="The path of a file or directory of files to be uploaded."
     ),
     sparql_endpoint: str = typer.Argument(
@@ -356,7 +356,7 @@ def upload_command(
     E.g. `<urn:file:example.ttl>`
 
     Args:
-        path: The path of a file or directory of files to upload.
+        file_or_dir: The path of a file or directory of files to upload.
         sparql_endpoint: SPARQL Endpoint URL. E.g. http://localhost:3030/ds
         graph_identifier: The IRI or URN of the graph to upload into. If set to "file", each file is uploaded into its own `urn:file:` named graph instead.
         username: Fuseki username, if the server requires authentication.
@@ -370,10 +370,10 @@ def upload_command(
     """
     files = []
 
-    if path.is_file():
-        files.append(path)
+    if file_or_dir.is_file():
+        files.append(file_or_dir)
     else:
-        files += path.glob("**/*")
+        files += file_or_dir.glob("**/*")
 
     files = list(filter(lambda f: f.suffix in RDF_SUFFIX_MAP.keys(), files))
 

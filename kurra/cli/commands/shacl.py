@@ -33,10 +33,10 @@ def _parse_shacl(value: str | Path | int) -> Path | str | int:
     help="Validate a given file or directory of RDF files using a given SHACL file or directory of files",
 )
 def validate_command(
-    data: Annotated[
+    file_or_dir: Annotated[
         list[Path],
         typer.Argument(
-            help="The file, files or directory of RDF files to be validated",
+            help="The file or directory of RDF files to be validated",
             exists=True,
             readable=True,
         ),
@@ -88,10 +88,10 @@ def validate_command(
         ),
     ] = False,
 ) -> None:
-    """Validate an RDF file, files, or directory of files against a SHACL file, directory, or registered validator.
+    """Validate an RDF file, or directory of files against a SHACL file, directory, or registered validator.
 
     Args:
-        data: The file, files, or directory of RDF files to be validated.
+        file_or_dir: The file, files, or directory of RDF files to be validated.
         shacl: The file, directory of files, IRI of, or kurra ID for the SHACL graph to validate with.
         hide_warnings: If True, hide SHACL results of severity Warning and Info.
         advanced: If True, enable SHACL Advanced Features (SHACL Rules, SPARQL-based constraints/targets/functions).
@@ -102,7 +102,7 @@ def validate_command(
         use_rudof: If True, use Rudof if installed; otherwise warn and use pySHACL.
     """
     valid, g, txt, *extra_graph = validate(
-        data,
+        file_or_dir,
         shacl,
         hide_warnings=hide_warnings,
         advanced=advanced,
@@ -186,9 +186,12 @@ def syncv_command():
     help="Infer new triples from given data using SHACL Rules (SRL syntax only)",
 )
 def infer_command(
-    data: str = typer.Argument(
+    data: Path = typer.Argument(
         ...,
-        help="The path of file to apply the rules to. Turtle files ending .ttl only",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="The path of an RDF file to apply the rules to, in any format supported by infer()",
     ),
     rules: str = typer.Argument(
         ...,
@@ -204,15 +207,12 @@ def infer_command(
     """Infer new triples from RDF data using a SHACL Rules (SRL) file.
 
     Args:
-        data: The path to a Turtle (`.ttl`) file containing the data to apply the rules to.
+        data: The path to an RDF file in any format supported by infer().
         rules: The path to a SHACL Rules (`.srl`) file containing the rules to apply.
         include_base: Whether to include the original data triples in the output, as the string `"true"` or `"false"`.
     """
     data = Path(data)
     rules = Path(rules)
-
-    if not Path(data).is_file() or not Path(data).suffix == ".ttl":
-        console.print("You must provide a path to a .ttl file for the data")
 
     if not Path(rules).is_file() or not Path(rules).suffix == ".srl":
         console.print("You must provide a path to a .srl file for the rules")
