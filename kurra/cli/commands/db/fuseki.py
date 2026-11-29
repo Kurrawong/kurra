@@ -6,6 +6,7 @@ from typing import Annotated
 import typer
 
 from kurra.cli.console import console
+from kurra.cli.inputs import InputURL
 from kurra.db.fuseki import (
     FusekiError,
     backup,
@@ -29,9 +30,7 @@ dataset_type_options = ["mem", "tdb", "tdb1", "tdb2"]
 
 @app.command(name="ping", help="Check if the server is alive")
 def ping_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
     ] = None,
@@ -65,9 +64,7 @@ def ping_command(
 
 @app.command(name="server", help="Get basic server info")
 def server_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
     ] = None,
@@ -101,9 +98,7 @@ def server_command(
 
 @app.command(name="stats", help="Request statistics for all datasets or for one")
 def stats_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     dataset_name: Annotated[
         str,
         typer.Option("--dataset-name", "-d", help="The dataset to get statistics for"),
@@ -143,9 +138,7 @@ def stats_command(
 # Disabled: `backup()` in kurra.db.fuseki is not yet implemented.
 # @app.command(name="backup", help="Ask the server to create a backup")
 def backup_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     dataset_name: str = typer.Argument(..., help="The name of the dataset to back up"),
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
@@ -184,9 +177,7 @@ def backup_command(
 # Disabled: related function `backup()` in kurra.db.fuseki is not yet implemented.
 # @app.command(name="backups_list", help="List all existing backups")
 def backups_list_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
     ] = None,
@@ -223,9 +214,7 @@ def backups_list_command(
 # Disabled: `sleep()` in kurra.db.fuseki is not yet implemented.
 # @app.command(name="sleep", help="Tell the server to sleep")
 def sleep_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
     ] = None,
@@ -261,9 +250,7 @@ def sleep_command(
 
 @app.command(name="tasks", help="List running tasks or get one")
 def tasks_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     task_name: Annotated[
         str,
         typer.Option("--task-name", "-n", help="The task to get"),
@@ -302,9 +289,7 @@ def tasks_command(
 
 @app.command(name="metrics", help="Get server metrics")
 def metrics_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
     ] = None,
@@ -338,9 +323,7 @@ def metrics_command(
 
 @app.command(name="describe", help="Get the list of datasets or describe one")
 def describe_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")
     ] = None,
@@ -374,9 +357,7 @@ def describe_command(
 
 @app.command(name="create", help="Create a new dataset")
 def create_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     dataset_name: str | None = typer.Argument(
         None, help="The name of the dataset to create"
     ),
@@ -449,9 +430,7 @@ def create_command(
 
 @app.command(name="delete", help="Delete a dataset")
 def delete_command(
-    fuseki_url: str = typer.Argument(
-        ..., help="Fuseki base URL. E.g. http://localhost:3030"
-    ),
+    fuseki_url: InputURL,
     dataset_name: str = typer.Argument(..., help="The name of the dataset to delete"),
     username: Annotated[
         str, typer.Option("--username", "-u", help="Fuseki username")

@@ -52,9 +52,9 @@ def test_validate_merges_local_files(tmp_path, monkeypatch, use_rudof):
     )
     assert valid
     agent = "pyrudof" if use_rudof else "pyshacl"
-    assert str(
-        provenance.value(predicate=RDF.type, object=SH12.ShaclAgent)
-    ).startswith(f"https://pypi.org/project/{agent}/")
+    assert str(provenance.value(predicate=RDF.type, object=SH12.ShaclAgent)).startswith(
+        f"https://pypi.org/project/{agent}/"
+    )
     assert set(provenance.objects(None, SH12.usedDataGraph)) == {
         URIRef(focus.as_uri()),
         URIRef(values.as_uri()),
@@ -172,7 +172,7 @@ def test_validate_cli_summary(tmp_path, monkeypatch, return_type_option):
             "validate",
             str(data_path),
             "--shacl",
-            "validator.ttl",
+            "86",
             return_type_option,
             "summary",
         ],
@@ -206,7 +206,7 @@ def test_validate_cli_provenance(tmp_path, monkeypatch, return_type_option):
             "validate",
             str(data_path),
             "--shacl",
-            "validator.ttl",
+            "86",
             return_type_option,
             "provenance",
         ],
@@ -246,7 +246,7 @@ def test_validate_cli_rdf_output(
             "validate",
             str(data_path),
             "--shacl",
-            "validator.ttl",
+            "86",
             "--format",
             "rdf",
             *return_type_args,

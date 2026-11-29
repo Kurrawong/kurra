@@ -11,6 +11,7 @@ from rich.table import Table
 from rich.text import Text
 
 from kurra.cli.console import console
+from kurra.cli.inputs import InputFile, InputPath
 from kurra.labels import (
     find_duplicate_labels,
     find_missing_labels,
@@ -24,10 +25,7 @@ app = typer.Typer(help="Labelling commands")
 
 @app.command(name="duplicates", help="Find nodes with distinct names or descriptions")
 def find_duplicate_labels_command(
-    file_or_dir: Annotated[
-        Path,
-        typer.Argument(exists=True, help="The RDF file or directory to scan"),
-    ],
+    file_or_dir: InputPath,
     names_or_descriptions: Annotated[
         Literal["names", "descriptions"],
         typer.Option(
@@ -73,9 +71,7 @@ def find_duplicate_labels_command(
 
 @app.command(name="find", help="Find IRIs missing labels")
 def find_command(
-    file_or_dir: str = typer.Argument(
-        ..., help="The RDF file to find IRIs missing labels within"
-    ),
+    file_or_dir: InputPath,
     local_context: str = typer.Option(
         None,
         "--local-context",
@@ -112,9 +108,7 @@ def find_command(
     help="Gets labels for IRIs missing them from a given context or the KurrawongAI Semantic Background",
 )
 def get_command(
-    file_or_dir: str = typer.Argument(
-        ..., help="The RDF file with IRIs missing labels to get them for"
-    ),
+    file_or_dir: InputPath,
     local_context: str = typer.Option(
         None,
         "--local-context",
@@ -181,9 +175,7 @@ def get_command(
     "context", help="Generate a JSON-LD context based on the labels in a given RDF file"
 )
 def context_command(
-    rdf: Annotated[
-        Path, typer.Argument(help="The RDF file to generate a JSON-LD context from")
-    ],
+    rdf: InputFile,
     local_context: Annotated[
         Path | None,
         typer.Option(

@@ -8,6 +8,7 @@ from rich.table import Table
 
 import kurra.shacl
 from kurra.cli.console import console
+from kurra.cli.inputs import InputFile, InputPaths, validate_source
 from kurra.cli.utils import (
     format_shacl_graph_as_rich_table,
     format_shacl_summary_as_rich_table,
@@ -25,6 +26,7 @@ def _parse_shacl(value: str | Path | int) -> Path | str | int:
         return int(value)
 
     path = Path(value)
+    validate_source(value)
     return path if path.exists() else value
 
 
@@ -33,14 +35,7 @@ def _parse_shacl(value: str | Path | int) -> Path | str | int:
     help="Validate a given file or directory of RDF files using a given SHACL file or directory of files",
 )
 def validate_command(
-    file_or_dir: Annotated[
-        list[Path],
-        typer.Argument(
-            help="The file or directory of RDF files to be validated",
-            exists=True,
-            readable=True,
-        ),
-    ],
+    file_or_dir: InputPaths,
     shacl: Annotated[
         str,
         typer.Option(
@@ -186,17 +181,8 @@ def syncv_command():
     help="Infer new triples from given data using SHACL Rules (SRL syntax only)",
 )
 def infer_command(
-    data: Path = typer.Argument(
-        ...,
-        exists=True,
-        dir_okay=False,
-        readable=True,
-        help="The path of an RDF file to apply the rules to, in any format supported by infer()",
-    ),
-    rules: str = typer.Argument(
-        ...,
-        help="The path of the file containing the rules to apply to the data. SHACL Rules ending .srl only",
-    ),
+    data: InputFile,
+    rules: InputFile,
     include_base: str = typer.Option(
         "false",
         "--include-base",
@@ -214,8 +200,8 @@ def infer_command(
     data = Path(data)
     rules = Path(rules)
 
-    if not Path(rules).is_file() or not Path(rules).suffix == ".srl":
-        console.print("You must provide a path to a .srl file for the rules")
+    if rules.suffix != ".srl":
+        raise typer.BadParameter("Expected a .srl rules file", param_hint="rules")
 
     results_graph = kurra.shacl.infer(
         data, rules, include_base=True if include_base == "true" else False

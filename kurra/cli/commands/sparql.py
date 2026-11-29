@@ -9,6 +9,7 @@ from pyparsing import ParseBaseException
 from typer.core import TyperGroup
 
 from kurra.cli.console import console
+from kurra.cli.inputs import InputSource
 from kurra.cli.utils import (
     format_sparql_response_as_csv,
     format_sparql_response_as_json,
@@ -49,7 +50,7 @@ def validate_command(q: str) -> None:
 
 @app.command(name="query", help="SPARQL queries to local RDF files or a database")
 def sparql_command(
-    path_or_url: Path,
+    path_or_url: InputSource,
     q: str,
     response_format: str = typer.Option(
         "table",
@@ -80,9 +81,6 @@ def sparql_command(
     Raises:
         typer.BadParameter: If `response_format` is not one of `table`, `json`, or `csv`.
     """
-    if str(path_or_url).startswith("http"):
-        path_or_url = str(path_or_url).replace(":/", "://")
-
     if len(q) < 260 and Path(q).is_file():
         q = Path(q).read_text()
 
@@ -91,8 +89,13 @@ def sparql_command(
             "response_format must be either 'table' (default), 'json' or 'csv'"
         )
 
+    source = (
+        str(path_or_url)
+        if str(path_or_url).startswith(("http://", "https://"))
+        else Path(path_or_url)
+    )
     with make_httpx_client(username, password, timeout=timeout) as http_client:
-        r = query(path_or_url, q, http_client=http_client, return_format="python")
+        r = query(source, q, http_client=http_client, return_format="python")
 
         if r == "":
             console.print("Operation completed successfully")

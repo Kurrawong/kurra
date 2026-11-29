@@ -8,6 +8,7 @@ import typer
 
 from kurra.cli.commands.sparql import sparql_command as gsp_sparql_command
 from kurra.cli.console import console
+from kurra.cli.inputs import InputFile, InputFiles, InputPath, InputSource
 from kurra.file import (
     FailOnChangeError,
     export_quads,
@@ -23,9 +24,7 @@ app = typer.Typer(help="RDF file commands")
 
 @app.command(name="reformat", help="Reformat RDF files")
 def reformat_command(
-    file_or_dir: str = typer.Argument(
-        ..., help="The file or directory of RDF files to be formatted"
-    ),
+    file_or_dir: InputPath,
     check: bool = typer.Option(
         False,
         "--check",
@@ -97,7 +96,7 @@ def reformat_command(
 
 @app.command(name="merge", help="Merge RDF files")
 def merge_command(
-    files: Annotated[list[Path], typer.Argument(help="The RDF files to merge")],
+    files: InputFiles,
     destination: Annotated[
         Path | None,
         typer.Option(
@@ -127,10 +126,7 @@ def merge_command(
 
 @app.command(name="hierarchy", help="Print an RDF class, property or concept hierarchy")
 def hierarchy_command(
-    path_or_url: Annotated[
-        str,
-        typer.Argument(help="An RDF file path or HTTP URL"),
-    ],
+    path_or_url: InputSource,
     graph_iri: Annotated[
         str | None,
         typer.Option(
@@ -164,7 +160,7 @@ def hierarchy_command(
     help="Exports (prints or saves) triples as quads with a given identifier",
 )
 def quads_command(
-    path_or_str: Path,
+    path_or_str: InputFile,
     graph_iri: str,
     destination: Annotated[
         Path,
@@ -189,7 +185,7 @@ def quads_command(
 
 @app.command(name="sparql", help="SPARQL queries to local RDF files or a database")
 def query_command(
-    path_or_url: Path,
+    path_or_url: InputSource,
     q: Annotated[
         str,
         typer.Option(

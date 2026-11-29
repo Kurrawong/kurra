@@ -122,9 +122,9 @@ def test_fuseki_sparql_drop():
             "admin",
         ],
     )
-    # These reversed positional arguments must produce a concise parser error.
-    assert result.exit_code == 1
-    assert "Failed to parse as SPARQL query/update" in result.output
+    # The query in the URL position must be rejected before contacting a server.
+    assert result.exit_code == 2
+    assert "HTTP or HTTPS URL" in result.output
     assert "Traceback" not in result.output
 
 

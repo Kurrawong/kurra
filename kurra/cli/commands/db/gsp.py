@@ -1,12 +1,12 @@
 """CLI commands for the SPARQL Graph Store Protocol."""
 
-from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.progress import track
 
 from kurra.cli.console import console
+from kurra.cli.inputs import InputPath, InputURL
 from kurra.db.gsp import clear, delete, exists, get, post, put, upload
 from kurra.utils import RDF_SUFFIX_MAP, make_httpx_client
 
@@ -15,9 +15,7 @@ app = typer.Typer(help="Graph Store Protocol commands")
 
 @app.command(name="exists", help="Checks to see if a graph exists within a database")
 def exists_command(
-    sparql_endpoint_url: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    sparql_endpoint_url: InputURL,
     graph_identifier: Annotated[
         str,
         typer.Option(
@@ -62,9 +60,7 @@ def exists_command(
 
 @app.command(name="get", help="Gets the content of a database graph")
 def get_command(
-    sparql_endpoint_url: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    sparql_endpoint_url: InputURL,
     graph_identifier: Annotated[
         str,
         typer.Option(
@@ -116,12 +112,8 @@ def get_command(
 
 @app.command(name="put", help="Load content into a database graph")
 def put_command(
-    file_or_dir: Path = typer.Argument(
-        ..., help="The path of a file or directory of files to be uploaded."
-    ),
-    sparql_endpoint_url: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    file_or_dir: InputPath,
+    sparql_endpoint_url: InputURL,
     graph_identifier: Annotated[
         str,
         typer.Option(
@@ -157,7 +149,10 @@ def put_command(
         try:
             console.print(
                 put(
-                    sparql_endpoint_url, file_or_dir, graph_identifier, http_client=http_client
+                    sparql_endpoint_url,
+                    file_or_dir,
+                    graph_identifier,
+                    http_client=http_client,
                 )
             )
         except Exception as err:
@@ -169,12 +164,8 @@ def put_command(
 
 @app.command(name="post", help="Add content to a database graph")
 def post_command(
-    file_or_dir: Path = typer.Argument(
-        ..., help="The path of a file or directory of files to be uploaded."
-    ),
-    sparql_endpoint_url: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    file_or_dir: InputPath,
+    sparql_endpoint_url: InputURL,
     graph_identifier: Annotated[
         str,
         typer.Option(
@@ -210,7 +201,10 @@ def post_command(
         try:
             console.print(
                 post(
-                    sparql_endpoint_url, file_or_dir, graph_identifier, http_client=http_client
+                    sparql_endpoint_url,
+                    file_or_dir,
+                    graph_identifier,
+                    http_client=http_client,
                 )
             )
         except Exception as err:
@@ -222,9 +216,7 @@ def post_command(
 
 @app.command(name="delete", help="Deletes the content of a database graph")
 def delete_command(
-    sparql_endpoint_url: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    sparql_endpoint_url: InputURL,
     graph_identifier: Annotated[
         str,
         typer.Option(
@@ -269,9 +261,7 @@ def delete_command(
 
 @app.command(name="clear", help="Clears a database graph")
 def clear_command(
-    sparql_endpoint_url: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    sparql_endpoint_url: InputURL,
     graph_identifier: Annotated[
         str,
         typer.Option(
@@ -314,12 +304,8 @@ def clear_command(
 
 @app.command(name="upload", help="Upload file(s) to a database")
 def upload_command(
-    file_or_dir: Path = typer.Argument(
-        ..., help="The path of a file or directory of files to be uploaded."
-    ),
-    sparql_endpoint: str = typer.Argument(
-        ..., help="SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    file_or_dir: InputPath,
+    sparql_endpoint: InputURL,
     graph_identifier: Annotated[
         str | None,
         typer.Option(

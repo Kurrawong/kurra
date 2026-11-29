@@ -1,19 +1,16 @@
-from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from kurra.cli.commands.db.fuseki import app
 from kurra.cli.commands.sparql import sparql_command
+from kurra.cli.inputs import InputURL
 
 app = typer.Typer(help="RDF Database commands")
 
 
 @app.command(name="sparql", help="SPARQL query an RDF database")
 def sparql_command3(
-    path_or_url: Path = typer.Argument(
-        ..., help="Repository SPARQL Endpoint URL. E.g. http://localhost:3030/ds"
-    ),
+    path_or_url: InputURL,
     q: str = typer.Argument(..., help="The SPARQL query to sent to the database"),
     response_format: Annotated[
         str,
