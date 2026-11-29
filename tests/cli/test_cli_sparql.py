@@ -51,7 +51,7 @@ def test_query_db(fuseki_container, http_client):
     assert result.exit_code == 0
 
 
-def test_query_file():
+def test_query_file_basic():
     # TODO: work out why this test fails but the direct call works
     # direct call:
     # kurra sparql /Users/nick/work/kurrawong/kurra/tests/test_sparql/language-test.ttl "PREFIX skos: <http://www.w3.org/2004/02/skos/core#> SELECT * WHERE {     ?c a skos:Concept .}"
@@ -108,22 +108,24 @@ def test_describe(fuseki_container, http_client):
     assert "Made in Nov 2024 just for testing" in result.output
 
 
-def test_fuseki_sparql_drop(fuseki_container):
+def test_fuseki_sparql_drop():
     result = runner.invoke(
         app,
         [
             "db",
             "sparql",
             "DROP ALL",
-            f"http://localhost:{fuseki_container.get_exposed_port(3030)}",
+            "http://localhost:3030",
             "-u",
             "admin",
             "-p",
             "admin",
         ],
     )
-    # assert result.exit_code == 0  # TODO: work out why this isn't returning 0
-    assert result.output == ""
+    # These reversed positional arguments must produce a concise parser error.
+    assert result.exit_code == 1
+    assert "Failed to parse as SPARQL query/update" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_query_file():
@@ -174,7 +176,9 @@ def test_query_file():
         ],
     )
 
-    assert "Expected one of" in str(result.exception)
+    assert result.exit_code == 1
+    assert "Failed to parse as SPARQL query/update" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_issue_37():

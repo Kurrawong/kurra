@@ -36,7 +36,9 @@ def validate_command(
     data: Annotated[
         list[Path],
         typer.Argument(
-            help="The file, files or directory of RDF files to be validated"
+            help="The file, files or directory of RDF files to be validated",
+            exists=True,
+            readable=True,
         ),
     ],
     shacl: Annotated[

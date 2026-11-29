@@ -3,11 +3,30 @@
 from typing import Annotated
 
 import typer
+from typer._click.exceptions import Abort, ClickException, Exit
+from typer.core import TyperGroup
 
 from kurra import __version__
 from kurra.cli.console import console
 
+
+class UserFacingErrorsGroup(TyperGroup):
+    """Report command failures without exposing application tracebacks."""
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except (ClickException, Abort, Exit):
+            raise
+        except Exception as exc:
+            message = str(exc).strip().splitlines()
+            raise ClickException(
+                message[0] if message else "Unable to complete the command."
+            ) from None
+
+
 app = typer.Typer(
+    cls=UserFacingErrorsGroup,
     invoke_without_command=True,
     context_settings={
         "help_option_names": ["-h", "--help"],
