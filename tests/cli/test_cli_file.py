@@ -240,6 +240,6 @@ def test_reformat_cli():
 
     output_file = Path(__file__).parent.parent.resolve() / "file/minimal1.jsonld"
 
-    assert open(output_file).read() == comparison
+    assert output_file.read_text(encoding="utf-8") == comparison
 
     Path.unlink(output_file)

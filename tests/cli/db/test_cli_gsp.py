@@ -1,15 +1,36 @@
 from pathlib import Path
 
 import pytest
-from rdflib import URIRef
+from rdflib import Graph, URIRef
 from rdflib.namespace import RDF
 from typer.testing import CliRunner
 
 from kurra.cli import app
+from kurra.cli.commands.db import gsp as gsp_commands
 from kurra.db.gsp import get, put, upload
 from kurra.sparql import query
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize(
+    "response, exit_code, expected",
+    [
+        ((404, "missing graph"), 0, "Graph not found"),
+        ((401, "Unauthorized"), 1, "HTTP 401"),
+        ((500, "Server error"), 1, "HTTP 500"),
+        (Graph(), 0, "No content"),
+    ],
+)
+def test_get_response_handling(monkeypatch, response, exit_code, expected):
+    monkeypatch.setattr(gsp_commands, "get", lambda *args, **kwargs: response)
+    result = runner.invoke(
+        app, ["db", "gsp", "get", "http://example.com/ds", "-g", "urn:graph"]
+    )
+    assert result.exit_code == exit_code, result.output
+    assert expected in result.output
+    assert "Traceback" not in result.output
+    assert "AttributeError" not in result.output
 
 
 def test_exists(fuseki_container, http_client):
@@ -89,7 +110,8 @@ def test_get(fuseki_container, http_client):
             SPARQL_ENDPOINT,
         ],
     )
-    assert result.output == ""
+    assert result.exit_code == 0
+    assert "Graph not found" in result.output
 
     # default graph
     result = runner.invoke(

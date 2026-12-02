@@ -18,7 +18,6 @@ from kurra.utils import (
     is_select_or_ask_query,
     is_update_query,
     load_graph,
-    make_httpx_client,
     make_sparql_dataframe,
     statement_type_for_query,
 )
@@ -131,9 +130,6 @@ def query(
     if namespaces is not None:
         q = add_namespaces_to_query_or_data(q, namespaces)
 
-    if http_client is None:
-        http_client = make_httpx_client()
-
     statement = statement_type_for_query(q)
 
     if return_format == "dataframe":
@@ -176,15 +172,7 @@ def query(
 
     elif is_update_query(q, statement):
         if str(p).startswith("http"):
-            close_http_client = False
-            if http_client is None:
-                http_client = make_httpx_client()
-                close_http_client = True
-
             r = db_query(str(p), q, namespaces, http_client, return_format, False)
-
-            if close_http_client:
-                http_client.close()
 
             if r == "" or r is None:
                 return ""
@@ -205,17 +193,9 @@ def query(
     else:  # SELECT or ASK
         r = None
         if str(p).startswith("http"):
-            close_http_client = False
-            if http_client is None:
-                http_client = make_httpx_client()
-                close_http_client = True
-
             r = db_query(
                 str(p), q, namespaces, http_client, return_format, return_bindings_only
             )
-
-            if close_http_client:
-                http_client.close()
 
         if r is not None:  # we have a result from the DB query to return
             return r

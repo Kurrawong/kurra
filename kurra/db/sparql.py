@@ -1,5 +1,6 @@
 """SPARQL functions for remote SPARQL endpoints (not local files)."""
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, overload
 from typing import Literal as LiteralType
@@ -110,9 +111,6 @@ def query(
 
     validate(q)
 
-    if http_client is None:
-        http_client = make_httpx_client()
-
     headers = {}
     headers["Content-Type"] = "application/sparql-update"
 
@@ -143,40 +141,46 @@ def query(
 
     ssse = make_system_specific_sparql_endpoint(sparql_endpoint, q, statement)
 
-    r = http_client.post(
-        ssse,
-        headers=headers,
-        content=str(q),
-        follow_redirects=True,
+    # Close clients created here on every return/error path; caller-owned clients
+    # remain open so credentials and pooled connections can be reused.
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
-
-    status_code = r.status_code
-
-    # in case the endpoint doesn't allow POST
-    if 400 <= status_code < 600:
-        r = http_client.get(
-            sparql_endpoint,
+    with manager as client:
+        r = client.post(
+            ssse,
             headers=headers,
-            params={"query": str(q)},
+            content=str(q),
             follow_redirects=True,
         )
 
         status_code = r.status_code
 
-    if status_code != 200 and status_code != 201 and status_code != 204:
-        raise RuntimeError(f"ERROR {status_code}: {r.text}")
+        # in case the endpoint doesn't allow POST
+        if 400 <= status_code < 600:
+            r = client.get(
+                sparql_endpoint,
+                headers=headers,
+                params={"query": str(q)},
+                follow_redirects=True,
+            )
 
-    if status_code == 204:
-        return ""
+            status_code = r.status_code
 
-    if is_construct_or_describe_query(q, statement):
+        if status_code not in (200, 201, 204):
+            raise RuntimeError(f"ERROR {status_code}: {r.text}")
+
+        if status_code == 204:
+            return ""
+
+        if is_construct_or_describe_query(q, statement):
+            return r.text
+
+        if return_format == "python":
+            return convert_sparql_json_to_python(r, return_bindings_only)
+
+        elif return_format == "dataframe":
+            return make_sparql_dataframe(r.json())
+
+        # original format - JSON
         return r.text
-
-    if return_format == "python":
-        return convert_sparql_json_to_python(r, return_bindings_only)
-
-    elif return_format == "dataframe":
-        return make_sparql_dataframe(r.json())
-
-    # original format - JSON
-    return r.text

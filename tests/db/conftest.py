@@ -7,7 +7,7 @@ from testcontainers.core.container import DockerContainer
 
 from kurra.utils import make_httpx_client
 
-FUSEKI_IMAGE = "ghcr.io/kurrawong/fuseki-geosparql:git-main-e642d849"
+FUSEKI_IMAGE = "ghcr.io/kurrawong/fuseki:6.2.0-1"
 GRAPHDB_IMAGE = "khaller/graphdb-free:10.0.0"
 REPOSITORY_CONFIG = """
 @prefix rep: <http://www.openrdf.org/config/repository#>.
@@ -49,22 +49,26 @@ def wait_for_logs(container, text, timeout=30, interval=0.5):
 @pytest.fixture(scope="function")
 def fuseki_container(request: pytest.FixtureRequest):
     container = DockerContainer(FUSEKI_IMAGE)
+    # Fuseki 6.2 disables assembler uploads unless the server explicitly opts in.
+    container.with_env(
+        "JAVA_OPTS", "-Xmx2048m -Xms2048m -Dfuseki:allowAddByConfigFile=true"
+    )
     container.with_volume_mapping(
         str(Path(__file__).parent.parent / "db" / "shiro.ini"),
-        "/fuseki/shiro.ini",
+        "/opt/fuseki/shiro.ini",
     )
     container.with_volume_mapping(
         str(Path(__file__).parent.parent / "db" / "config.ttl"),
-        "/fuseki/config.ttl",
+        "/opt/fuseki/configuration/ds.ttl",
     )
     container.with_exposed_ports(3030)
-    container.start()
-    wait_for_logs(container, "Started")
 
     def cleanup():
         container.stop()
 
     request.addfinalizer(cleanup)
+    container.start()
+    wait_for_logs(container, "Start Fuseki")
     return container
 
 

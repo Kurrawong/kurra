@@ -92,22 +92,19 @@ def get_command(
         Exception: If the request to the database fails, other than the graph not being found.
     """
     with make_httpx_client(username, password, timeout=timeout) as http_client:
-        try:
-            r = get(sparql_endpoint_url, graph_identifier, http_client=http_client)
-            if r == 404:
+        r = get(sparql_endpoint_url, graph_identifier, http_client=http_client)
+        if isinstance(r, tuple):
+            status, message = r
+            if status == 404:
                 console.print("Graph not found")
-            else:
-                rdf = r.serialize(format="longturtle")
-                if rdf == "":
-                    console.print("No content")
-                else:
-                    console.print(rdf)
-
-        except Exception as err:
-            console.print(
-                f"[bold red]ERROR[/bold red] Failed to run the get command with '{graph_identifier}' at {sparql_endpoint_url}: {err.message}."
+                return
+            raise RuntimeError(
+                f"GSP GET failed at {sparql_endpoint_url} (HTTP {status}): {message}"
             )
-            raise err
+        if not r:
+            console.print("No content")
+        else:
+            console.print(r.serialize(format="longturtle"))
 
 
 @app.command(name="put", help="Load content into a database graph")

@@ -309,15 +309,16 @@ def describe(
         if dataset_name is not None
         else f"{base_url}/$/datasets"
     )
-    r = http_client.get(url, headers=headers)
+    try:
+        r = http_client.get(url, headers=headers)
+    finally:
+        if close_http_client:
+            http_client.close()
 
     if r.status_code != 200:
         raise FusekiError(
             f"Failed to list datasets at {base_url}", r.text, r.status_code
         )
-
-    if close_http_client:
-        http_client.close()
 
     try:
         if dataset_name is None:
@@ -340,6 +341,9 @@ def create(
     http_client: httpx2.Client | None = None,
 ) -> str:
     """Create a new Fuseki dataset, from a name and type or an assembler config file.
+
+    On Fuseki 6.2+, the server must be started with the JVM property
+    `-Dfuseki:allowAddByConfigFile=true` to accept assembler uploads.
 
     Args:
         sparql_endpoint: The base URL of the Fuseki server. E.g. http://localhost:3030
