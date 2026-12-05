@@ -21,7 +21,7 @@ def exists_command(
         typer.Option(
             "--graph",
             "-g",
-            help='ID - IRI or URN - of the graph to upload into. If not set, the default graph is targeted. If set to the string "file", the URN urn:file:FILE_NAME will be used per file',
+            help="The graph IRI or URN to check. If omitted, check the default graph.",
         ),
     ] = None,
     username: Annotated[
@@ -34,7 +34,9 @@ def exists_command(
         int, typer.Option("--timeout", "-t", help="Timeout per request")
     ] = 60,
 ):
-    """Check whether a graph exists in a database.
+    """Print True and exit 0 if present; print False and exit 1 if missing.
+
+    HTTP failures other than 404 are reported as errors, not as missing graphs.
 
     Args:
         sparql_endpoint_url: SPARQL Endpoint URL. E.g. http://localhost:3030/ds
@@ -47,15 +49,10 @@ def exists_command(
         Exception: If the request to the database fails.
     """
     with make_httpx_client(username, password, timeout=timeout) as http_client:
-        try:
-            console.print(
-                exists(sparql_endpoint_url, graph_identifier, http_client=http_client)
-            )
-        except Exception as err:
-            console.print(
-                f"[bold red]ERROR[/bold red] Failed to run clear command with '{graph_identifier}' at {sparql_endpoint_url}."
-            )
-            raise err
+        present = exists(sparql_endpoint_url, graph_identifier, http_client=http_client)
+    console.print(present)
+    if not present:
+        raise typer.Exit(code=1)
 
 
 @app.command(name="get", help="Gets the content of a database graph")

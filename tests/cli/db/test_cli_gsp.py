@@ -52,6 +52,7 @@ def test_exists(fuseki_container, http_client):
         ],
     )
     assert "True" in result.output
+    assert result.exit_code == 0
 
     result = runner.invoke(
         app,
@@ -65,6 +66,7 @@ def test_exists(fuseki_container, http_client):
         ],
     )
     assert "False" in result.output
+    assert result.exit_code == 1
 
     # default graph
     result = runner.invoke(
@@ -77,6 +79,7 @@ def test_exists(fuseki_container, http_client):
         ],
     )
     assert "True" in result.output
+    assert result.exit_code == 0
 
 
 def test_get(fuseki_container, http_client):

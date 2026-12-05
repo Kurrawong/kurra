@@ -1,8 +1,13 @@
 """SPARQL Graph Store Protocol functions.
 
+Internally created HTTP clients are closed on success and failure. Clients
+supplied by the caller remain open. Composite operations reuse a single client
+for their delegated requests.
+
 These are known to work well with Jena Fuseki and GraphDB but may need testing for other RDF Database implementations due to differences in repository/dataset endpoints some of them use. See [`utils.make_system_specific_sparql_endpoint()`][kurra.utils.make_system_specific_sparql_endpoint] for some endpoint difference handling.
 """
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal as LiteralType
 from typing import Union
@@ -21,7 +26,9 @@ from kurra.utils import (
 
 
 def exists(
-    sparql_endpoint: str, graph_iri: str, http_client: httpx2.Client | None = None
+    sparql_endpoint: str,
+    graph_iri: str | None,
+    http_client: httpx2.Client | None = None,
 ) -> bool:
     """Check whether a graph exists at a SPARQL endpoint.
 
@@ -35,14 +42,11 @@ def exists(
 
     Raises:
         ValueError: If `sparql_endpoint` does not start with "http".
+        httpx2.HTTPStatusError: If the server returns a non-success status other than 404.
+        httpx2.RequestError: If the request cannot be completed.
     """
     if not sparql_endpoint.startswith("http"):
         raise ValueError("SPARQL Endpoint given does not start with 'http'")
-
-    close_http_client = False
-    if http_client is None:
-        http_client = make_httpx_client()
-        close_http_client = True
 
     ssse = make_system_specific_sparql_endpoint(
         sparql_endpoint, gsp_query_type=GspType.get
@@ -51,15 +55,18 @@ def exists(
     if graph_iri is None:
         ssse += "?default"
 
-    r = http_client.head(
-        ssse,
-        params={"graph": graph_iri} if graph_iri is not None else None,
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
-
-    if close_http_client:
-        http_client.close()
-
-    return r.is_success
+    with manager as client:
+        response = client.head(
+            ssse,
+            params={"graph": graph_iri} if graph_iri is not None else None,
+        )
+        if response.status_code == 404:
+            return False
+        response.raise_for_status()
+        return True
 
 
 def get(
@@ -100,11 +107,6 @@ def get(
             "Return format must be either 'python' (default) or 'original'"
         )
 
-    close_http_client = False
-    if http_client is None:
-        http_client = make_httpx_client()
-        close_http_client = True
-
     ssse = make_system_specific_sparql_endpoint(
         sparql_endpoint, gsp_query_type=GspType.get
     )
@@ -112,27 +114,27 @@ def get(
     if graph_iri is None:
         ssse += "?default"
 
-    r = http_client.get(
-        ssse,
-        params={"graph": graph_iri} if graph_iri is not None else None,
-        headers={"Accept": accept_type},
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
-
-    if close_http_client:
-        http_client.close()
-
-    if r.is_success:
-        if return_format == "original":
-            return r.text
-        else:
-            if graph_iri is not None and graph_iri != "default":
-                return Graph(identifier=graph_iri).parse(
-                    data=r.text, format=accept_type
-                )
+    with manager as client:
+        r = client.get(
+            ssse,
+            params={"graph": graph_iri} if graph_iri is not None else None,
+            headers={"Accept": accept_type},
+        )
+        if r.is_success:
+            if return_format == "original":
+                return r.text
             else:
-                return Graph().parse(data=r.text, format=accept_type)
-    else:
-        return r.status_code, r.text
+                if graph_iri is not None and graph_iri != "default":
+                    return Graph(identifier=graph_iri).parse(
+                        data=r.text, format=accept_type
+                    )
+                else:
+                    return Graph().parse(data=r.text, format=accept_type)
+        else:
+            return r.status_code, r.text
 
 
 def put(
@@ -167,11 +169,6 @@ def put(
             f"Media Type {content_type} requested not available. Allowed types are {', '.join(RDF_SUFFIX_MAP.values())}"
         )
 
-    close_http_client = False
-    if http_client is None:
-        http_client = make_httpx_client()
-        close_http_client = True
-
     ssse = make_system_specific_sparql_endpoint(
         sparql_endpoint, gsp_query_type=GspType.put
     )
@@ -179,20 +176,20 @@ def put(
     if graph_iri is None:
         ssse += "?default"
 
-    r = http_client.put(
-        ssse,
-        params={"graph": graph_iri} if graph_iri is not None else None,
-        headers={"Content-Type": content_type},
-        content=load_graph(file_or_str_or_graph).serialize(format=content_type),
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
-
-    if close_http_client:
-        http_client.close()
-
-    if r.is_success:
-        return True, None
-    else:
-        return r.status_code, r.text
+    with manager as client:
+        r = client.put(
+            ssse,
+            params={"graph": graph_iri} if graph_iri is not None else None,
+            headers={"Content-Type": content_type},
+            content=load_graph(file_or_str_or_graph).serialize(format=content_type),
+        )
+        if r.is_success:
+            return True, None
+        else:
+            return r.status_code, r.text
 
 
 def post(
@@ -227,11 +224,6 @@ def post(
             f"Media Type requested not available. Allow types are {', '.join(RDF_SUFFIX_MAP.values())}"
         )
 
-    close_http_client = False
-    if http_client is None:
-        http_client = make_httpx_client()
-        close_http_client = True
-
     ssse = make_system_specific_sparql_endpoint(
         sparql_endpoint, gsp_query_type=GspType.post
     )
@@ -239,22 +231,20 @@ def post(
     if graph_iri is None:
         ssse += "?default"
 
-    r = http_client.post(
-        ssse,
-        params={"graph": graph_iri} if graph_iri is not None else None,
-        headers={
-            "Content-Type": content_type,
-        },
-        content=load_graph(file_or_str_or_graph).serialize(format=content_type),
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
-
-    if close_http_client:
-        http_client.close()
-
-    if r.is_success:
-        return True, None
-    else:
-        return r.status_code, r.text
+    with manager as client:
+        r = client.post(
+            ssse,
+            params={"graph": graph_iri} if graph_iri is not None else None,
+            headers={"Content-Type": content_type},
+            content=load_graph(file_or_str_or_graph).serialize(format=content_type),
+        )
+        if r.is_success:
+            return True, None
+        else:
+            return r.status_code, r.text
 
 
 def delete(
@@ -280,11 +270,6 @@ def delete(
     if not sparql_endpoint.startswith("http"):
         raise ValueError("SPARQL Endpoint given does not start with 'http'")
 
-    close_http_client = False
-    if http_client is None:
-        http_client = make_httpx_client()
-        close_http_client = True
-
     ssse = make_system_specific_sparql_endpoint(
         sparql_endpoint, gsp_query_type=GspType.delete
     )
@@ -292,18 +277,18 @@ def delete(
     if graph_iri is None:
         ssse += "?default"
 
-    r = http_client.delete(
-        ssse,
-        params={"graph": graph_iri} if graph_iri is not None else None,
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
-
-    if close_http_client:
-        http_client.close()
-
-    if r.is_success:
-        return True, None
-    else:
-        return r.status_code, r.text
+    with manager as client:
+        r = client.delete(
+            ssse,
+            params={"graph": graph_iri} if graph_iri is not None else None,
+        )
+        if r.is_success:
+            return True, None
+        else:
+            return r.status_code, r.text
 
 
 def clear(
@@ -321,41 +306,45 @@ def clear(
     Returns:
         A tuple of `(True, None)` if at least one graph was cleared successfully (for "all"), or the result of the underlying `delete` call otherwise.
     """
-    if graph_iri == "default":
-        return delete(sparql_endpoint, None, http_client=http_client)
-    elif graph_iri == "all":
-        # list all graphs in system
-        deletion_results = []
-        q = """
-            SELECT DISTINCT ?g
-            WHERE {
-                GRAPH ?g {
-                    ?s ?p ?o
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
+    )
+    with manager as client:
+        if graph_iri == "default":
+            return delete(sparql_endpoint, None, http_client=client)
+        elif graph_iri == "all":
+            # Reuse one client for graph discovery and all subsequent deletions.
+            deletion_results = []
+            q = """
+                SELECT DISTINCT ?g
+                WHERE {
+                    GRAPH ?g {
+                        ?s ?p ?o
+                    }
                 }
-            }
-            ORDER BY ?g
-            """
-        for r in query(
-            sparql_endpoint,
-            q,
-            http_client=http_client,
-            return_format="python",
-            return_bindings_only=True,
-        ):
+                ORDER BY ?g
+                """
+            for r in query(
+                sparql_endpoint,
+                q,
+                http_client=client,
+                return_format="python",
+                return_bindings_only=True,
+            ):
+                deletion_results.append(
+                    delete(sparql_endpoint, r["g"], http_client=client)
+                )
             deletion_results.append(
-                delete(sparql_endpoint, r["g"], http_client=http_client)
-            )
-        deletion_results.append(
-            delete(sparql_endpoint, None, http_client=http_client)
-        )  # default graph too
+                delete(sparql_endpoint, None, http_client=client)
+            )  # default graph too
 
-        # if even one graph is deleted correctly, return true
-        for dr in deletion_results:
-            if dr[0]:
-                return (True, None)
-        return (False, None)
-    else:
-        return delete(sparql_endpoint, graph_iri, http_client)
+            # if even one graph is deleted correctly, return true
+            for dr in deletion_results:
+                if dr[0]:
+                    return (True, None)
+            return (False, None)
+        else:
+            return delete(sparql_endpoint, graph_iri, client)
 
 
 def upload(
@@ -382,11 +371,15 @@ def upload(
         A tuple of `(True, None)` on success, or `(status_code, response_text)` on failure.
     """
 
-    if append:
-        return post(
-            sparql_endpoint, file_or_str_or_graph, graph_id, content_type, http_client
-        )
-    else:
-        return put(
-            sparql_endpoint, file_or_str_or_graph, graph_id, content_type, http_client
-        )
+    manager = (
+        nullcontext(http_client) if http_client is not None else make_httpx_client()
+    )
+    with manager as client:
+        if append:
+            return post(
+                sparql_endpoint, file_or_str_or_graph, graph_id, content_type, client
+            )
+        else:
+            return put(
+                sparql_endpoint, file_or_str_or_graph, graph_id, content_type, client
+            )
