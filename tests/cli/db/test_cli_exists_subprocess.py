@@ -1,9 +1,11 @@
 """Exercise the installed kurra command, including real process exit codes."""
 
+import json
 import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -37,11 +39,14 @@ def test_exists_command_line_lifecycle(fuseki_container, http_client):
 
 
 @pytest.mark.parametrize("status", [302, 401, 403, 500])
-def test_exists_command_line_http_errors(status):
+@pytest.mark.parametrize("endpoint_path", ["/ds", "/repositories/test"])
+def test_exists_command_line_http_errors(status, endpoint_path):
     class Handler(BaseHTTPRequestHandler):
         def do_HEAD(self):
             self.send_response(status)
             self.end_headers()
+
+        do_GET = do_HEAD
 
         def log_message(self, *args):
             pass
@@ -51,7 +56,7 @@ def test_exists_command_line_http_errors(status):
         thread.start()
         try:
             result = run_exists(
-                f"http://127.0.0.1:{server.server_port}/ds", "urn:graph"
+                f"http://127.0.0.1:{server.server_port}{endpoint_path}", "urn:graph"
             )
         finally:
             server.shutdown()
@@ -62,3 +67,43 @@ def test_exists_command_line_http_errors(status):
     assert "Error" in output
     assert "False" not in output
     assert "Traceback" not in output
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_graphdb_command_line_ignores_misleading_head_status(present):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            requests.append("HEAD")
+            self.send_response(200)
+            self.end_headers()
+
+        def do_GET(self):
+            requests.append("GET")
+            params = parse_qs(urlsplit(self.path).query)
+            assert params["default-graph-uri"] == ["urn:graph"]
+            assert params["query"] == ["ASK { ?s ?p ?o }"]
+            body = json.dumps({"boolean": present}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/sparql-results+json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = run_exists(
+                f"http://127.0.0.1:{server.server_port}/repositories/test", "urn:graph"
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+    assert result.stdout.strip() == str(present)
+    assert result.returncode == (0 if present else 1)
+    assert requests == ["GET"]

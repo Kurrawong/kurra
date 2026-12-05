@@ -32,6 +32,9 @@ def exists(
 ) -> bool:
     """Check whether a graph exists at a SPARQL endpoint.
 
+    Named GraphDB graphs use a parameterized SPARQL ASK because GraphDB can
+    return HTTP 200 for a missing graph's GSP HEAD request. Other checks use HEAD.
+
     Args:
         sparql_endpoint: The SPARQL Endpoint URL to use.
         graph_iri: The IRI of the graph to check. If None, the default graph is checked.
@@ -59,6 +62,27 @@ def exists(
         nullcontext(http_client) if http_client is not None else make_httpx_client()
     )
     with manager as client:
+        if graph_iri is not None and "/repositories/" in sparql_endpoint:
+            response = client.get(
+                sparql_endpoint,
+                params={
+                    "query": "ASK { ?s ?p ?o }",
+                    "default-graph-uri": graph_iri,
+                },
+                headers={"Accept": "application/sparql-results+json"},
+            )
+            response.raise_for_status()
+            try:
+                result = response.json()
+            except ValueError:
+                raise RuntimeError(
+                    "GraphDB did not return valid SPARQL ASK JSON"
+                ) from None
+            if not isinstance(result, dict) or not isinstance(
+                result.get("boolean"), bool
+            ):
+                raise RuntimeError("GraphDB did not return a boolean SPARQL ASK result")
+            return result["boolean"]
         response = client.head(
             ssse,
             params={"graph": graph_iri} if graph_iri is not None else None,
