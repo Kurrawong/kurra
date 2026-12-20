@@ -1,10 +1,29 @@
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from kurra.cli import app
 from kurra.cli.commands import labels, shacl
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize(
+    ("error", "exit_code"), [(typer.Exit(7), 7), (typer.Abort(), 1)]
+)
+def test_typer_control_flow_is_preserved(tmp_path, monkeypatch, error, exit_code):
+    source = tmp_path / "data.nt"
+    source.touch()
+
+    def stop(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(shacl, "validate", stop)
+    result = runner.invoke(app, ["shacl", "validate", str(source), "-s", "86"])
+    assert result.exit_code == exit_code, result.output
+    assert "Unable to complete the command" not in result.output
+    if isinstance(error, typer.Abort):
+        assert "Aborted" in result.output
 
 
 def test_validate_rejects_unknown_path_before_validation(tmp_path, monkeypatch):

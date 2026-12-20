@@ -3,7 +3,8 @@
 from typing import Annotated
 
 import typer
-from typer._click.exceptions import Abort, ClickException, Exit
+from typer import Abort, Exit
+from typer._click.exceptions import ClickException
 from typer.core import TyperGroup
 
 from kurra import __version__
