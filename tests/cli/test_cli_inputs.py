@@ -1,5 +1,6 @@
 import pytest
 import typer
+from rich.text import Text
 from typer.testing import CliRunner
 
 from kurra.cli import app
@@ -93,7 +94,16 @@ def test_shacl_shapes_path_is_validated(tmp_path):
     assert "does not exist" in result.output
 
 
-def test_directory_rejected_for_file_only_input(tmp_path):
-    result = runner.invoke(app, ["file", "quads", str(tmp_path), "urn:graph"])
+@pytest.mark.parametrize("width", [60, 80, 120])
+def test_directory_rejected_for_file_only_input(tmp_path, width):
+    result = runner.invoke(
+        app,
+        ["file", "quads", str(tmp_path), "urn:graph"],
+        env={"COLUMNS": str(width)},
+        color=True,
+    )
     assert result.exit_code == 2
-    assert "is a directory" in result.output
+    # Rich may wrap the reason across panel rows and colour it in CI.
+    plain_output = Text.from_ansi(result.output).plain
+    message = " ".join(line.strip(" │") for line in plain_output.splitlines())
+    assert "is a directory" in message
