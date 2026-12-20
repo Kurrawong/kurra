@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from pathlib import Path
 from pickle import dump, load
 
@@ -159,12 +160,11 @@ def test_sync_selected_validators(validator_service, capsys, requested):
     assert downloaded == requested
     output = capsys.readouterr().out
     assert f"Syncing only the {len(requested)} requested validators" in output
-    assert f"{len(requested)} will be cached" in output
 
     downloaded.clear()
     assert sync_validators(http_client=client, validator_iris=requested) == validators
     assert downloaded == []
-    assert "0 will be cached" in capsys.readouterr().out
+    assert "Added:" not in capsys.readouterr().out
 
 
 def test_sync_selection_preserves_cache(validator_service, capsys):
@@ -173,15 +173,12 @@ def test_sync_selection_preserves_cache(validator_service, capsys):
     sync_validators(http_client=client, validator_iris=[first])
     downloaded.clear()
     missing = "https://example.com/missing"
-    validators = sync_validators(
-        http_client=client, validator_iris=[second, second, missing]
-    )
+    with pytest.raises(RuntimeError, match="Failed to sync 1 validator"):
+        sync_validators(http_client=client, validator_iris=[second, second, missing])
+    validators = list_local_validators()
     assert set(validators) == set(remote_validators)
     assert downloaded == [second]
-    assert (
-        f"Validator not in remote catalogue, skipping: {missing}"
-        in capsys.readouterr().out
-    )
+    assert f"Validator not in remote catalogue: {missing}" in capsys.readouterr().out
 
 
 def test_list_local_validators(validator_service):
@@ -196,6 +193,8 @@ def test_list_local_validators(validator_service):
         "name": "Other validator",
         "id": "1",
         "imports": ["https://linked.data.gov.au/def/vocpub/validator"],
+        "version": "",
+        "modified": "",
     }
     assert (
         validators["https://linked.data.gov.au/def/vocpub/validator"]["name"]
@@ -234,7 +233,9 @@ def test_validate_advanced():
     assert valid
 
 
-def test_check_validator_known():
+def test_check_validator_known(validator_service, monkeypatch):
+    client, _, _ = validator_service
+    monkeypatch.setattr("kurra.shacl.make_httpx_client", lambda: nullcontext(client))
     assert check_validator_known("https://linked.data.gov.au/def/vocpub/validator")
     assert not check_validator_known("https://linked.data.gov.au/def/vocpub/validatorx")
 
@@ -351,12 +352,14 @@ def test_provenance_iri():
     assert (shapes_graph_node, RDF.type, SH12.ShapesGraph) in provenance
 
 
-def test_validate_iri_cold_cache(monkeypatch, tmp_path):
-    """Validating by IRI with an empty validator cache syncs validators and succeeds"""
-    monkeypatch.setenv("HOME", str(tmp_path))  # empty ~/.kurra, real cache untouched
+def test_validate_iri_cold_cache(validator_service, monkeypatch):
+    """Validating by IRI fetches only that validator into an empty cache."""
+    client, _, downloaded = validator_service
+    monkeypatch.setattr("kurra.shacl.make_httpx_client", lambda: nullcontext(client))
 
     valid, _, _ = validate(
         SHACL_TEST_DIR / "vocab-valid.ttl",
         "https://linked.data.gov.au/def/vocpub/validator",
     )
     assert valid
+    assert downloaded == ["https://linked.data.gov.au/def/vocpub/validator"]

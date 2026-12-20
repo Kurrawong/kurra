@@ -133,7 +133,7 @@ def validate_command(
 def listv_command():
     """Print a table of all known SHACL validators with ID, Name, IRI, and nested validator dependency rows."""
     validators = list_local_validators()
-    if validators is None:
+    if not validators:
         console.print("No local validators found")
         return
 
@@ -141,11 +141,24 @@ def listv_command():
     t.add_column("ID")
     t.add_column("Name")
     t.add_column("IRI")
+    t.add_column("Version IRI")
+    t.add_column("Modified")
 
-    def add_rows_with_deps(iri: str, prefix: str = "", connector: str = ""):
+    def add_rows_with_deps(
+        iri: str,
+        prefix: str = "",
+        connector: str = "",
+        ancestors: frozenset[str] = frozenset(),
+    ):
         t.add_row(
-            validators[iri]["id"], f"{prefix}{connector}{validators[iri]['name']}", iri
+            validators[iri]["id"],
+            f"{prefix}{connector}{validators[iri]['name']}",
+            iri,
+            validators[iri]["version"],
+            validators[iri]["modified"],
         )
+        if iri in ancestors:
+            return
 
         children = [
             child for child in validators[iri]["imports"] if child in validators
@@ -157,6 +170,7 @@ def listv_command():
                 prefix
                 + ("    " if connector == "└── " else "│   " if connector else ""),
                 "└── " if last else "├── ",
+                ancestors | {iri},
             )
 
     for iri in validators:
@@ -167,13 +181,41 @@ def listv_command():
 
 @app.command(
     name="syncv",
-    help="Synchronizes SHACL validators",
+    help="Add and refresh validators, comparing version IRIs before modification dates; pinned copies are retained",
 )
-def syncv_command():
-    """Refresh the local SHACL validator cache from the KurrawongAI Semantic Background."""
-    sync_validators()
+def syncv_command(
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Refresh date-only validators even with missing or unchanged dates; never override version identity or pinned copies",
+        ),
+    ] = False,
+):
+    """Explicitly refresh cached validators, reporting each outcome and reason.
 
-    console.print("Synchronizing SHACL validators")
+    Args:
+        force: Refresh date-only entries regardless of modification dates.
+    """
+    sync_validators(force=force)
+
+
+@app.command(
+    name="pullv",
+    help="Explicitly pull one validator IRI; versioned references create immutable pinned copies",
+)
+def pullv_command(
+    iri: Annotated[
+        str, typer.Argument(help="Unversioned or versioned HTTP(S) validator IRI")
+    ],
+):
+    """Fetch one validator, verifying any requested version before caching it.
+
+    Args:
+        iri: The validator IRI. Quote fragment IRIs in the shell.
+    """
+    graph = kurra.shacl.pull_validator(iri)
+    console.print(f"Validator available: {graph.identifier} ({len(graph)} triples)")
 
 
 @app.command(

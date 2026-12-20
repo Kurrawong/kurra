@@ -84,6 +84,11 @@ syntax errors with a nonzero exit status. See the [SPARQL commands](api/cli/comm
 
 The [API reference](api/index.md) is generated from kurra's Python docstrings, so it stays aligned with the installed interfaces.
 
+For SHACL validators, use `kurra shacl syncv` to explicitly refresh the local cache and `kurra shacl pullv IRI` to fetch
+one validator or pin a published version. Version IRIs take precedence over modification dates during sync; validators
+without versions refresh by date. Ordinary validation keeps existing cached graphs unchanged. See the
+[validator cache guide](api/shacl.md) and [SHACL commands](api/cli/commands/shacl.md).
+
 ## License
 
 [BSD-3-Clause](https://opensource.org/license/bsd-3-clause/) license. See [the LICENSE file](https://github.com/Kurrawong/kurra/blob/main/LICENSE).
