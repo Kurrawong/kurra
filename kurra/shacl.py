@@ -3,7 +3,7 @@
 import json
 import warnings
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
 from pickle import dump, load
@@ -51,37 +51,6 @@ def _version_iri(graph: Graph, iri: str) -> str | None:
     if len(values) != 1 or not isinstance(next(iter(values)), URIRef):
         raise ValueError(f"Invalid or ambiguous owl:versionIRI for {iri}")
     return str(next(iter(values)))
-
-
-def _modified_date(graph: Graph, iri: str) -> datetime | None:
-    values = set(graph.objects(_metadata_subject(graph, iri), SDO.dateModified))
-    if len(values) != 1:
-        return None
-    value = next(iter(values))
-    if (
-        not isinstance(value, RDFLiteral)
-        or value.ill_typed is True
-        or value.datatype
-        not in (
-            XSD.date,
-            XSD.dateTime,
-            XSD.dateTimeStamp,
-        )
-    ):
-        return None
-    try:
-        parsed = str(value)
-        if value.datatype == XSD.date:
-            # Preserve an explicit timezone on xsd:date values.
-            parsed = parsed[:10] + "T00:00:00" + parsed[10:]
-        result = datetime.fromisoformat(parsed.replace("Z", "+00:00"))
-        if value.datatype == XSD.dateTimeStamp and result.tzinfo is None:
-            return None
-        return result.replace(tzinfo=result.tzinfo or timezone.utc).astimezone(
-            timezone.utc
-        )
-    except ValueError:
-        return None
 
 
 def _remote_validators(client: httpx2.Client) -> dict[str, Graph]:
@@ -184,9 +153,7 @@ def _store_validator(dataset: Dataset, iri: str, graph: Graph) -> None:
     target += graph
 
 
-def _refresh_reason(
-    local: Graph, remote: Graph, iri: str, force: bool = False
-) -> tuple[bool, str]:
+def _refresh_reason(local: Graph, remote: Graph, iri: str) -> tuple[bool, str]:
     local_version = _version_iri(local, iri)
     remote_version = _version_iri(remote, iri)
     if local_version == iri:
@@ -198,17 +165,7 @@ def _refresh_reason(
         )
     if local_version is not None:
         return False, "published version metadata disappeared"
-    if force:
-        return True, "forced date-only refresh"
-    old_date, new_date = _modified_date(local, iri), _modified_date(remote, iri)
-    if old_date is None or new_date is None:
-        return False, "missing, invalid or ambiguous modification date"
-    return (
-        new_date > old_date,
-        "newer modification date"
-        if new_date > old_date
-        else "same or older modification date",
-    )
+    return True, "no version IRI; refresh regardless of modification date"
 
 
 class SH12(DefinedNamespace):
@@ -633,16 +590,14 @@ def list_local_validators() -> dict[str, dict[str, str | list[str]]]:
 def sync_validators(
     http_client: httpx2.Client | None = None,
     validator_iris: list[str] | None = None,
-    *,
-    force: bool = False,
 ) -> dict[str, dict[str, str | list[str]]]:
     """Explicitly add and refresh Semantic Background validators in the local cache.
 
     Published version IRIs take precedence over modification dates: a changed
     version refreshes the unversioned entry, and an unchanged version retains it.
-    Without version IRIs on either side, only a newer valid modification date
-    triggers refresh. Missing/invalid dates or disappearing version metadata
-    retain the cached graph. Version-pinned entries are never replaced.
+    Without version IRIs on either side, every explicit sync refreshes the graph,
+    regardless of modification dates. Disappearing version metadata retains the
+    cached graph. Version-pinned entries are never replaced.
 
     Args:
         http_client: Optional client, including credentials. Otherwise a client
@@ -650,8 +605,6 @@ def sync_validators(
         validator_iris: Restrict sync to these references. An empty list syncs
             nothing; None syncs the whole remote catalogue. Other local entries
             are retained, including validators removed from the catalogue.
-        force: Refresh date-only entries even when dates cannot be compared.
-            Does not override version identity or replace pinned entries.
 
     Returns:
         The local listing, as returned by `list_local_validators`. Prints each
@@ -663,9 +616,7 @@ def sync_validators(
     """
     if http_client is None:
         with make_httpx_client() as client:
-            return sync_validators(
-                http_client=client, validator_iris=validator_iris, force=force
-            )
+            return sync_validators(http_client=client, validator_iris=validator_iris)
 
     catalogue = _remote_validators(http_client)
     dataset = _cached_validators()
@@ -689,7 +640,7 @@ def sync_validators(
             remote = catalogue[base]
             reason = "not cached"
             if local is not None:
-                refresh, reason = _refresh_reason(local, remote, base, force)
+                refresh, reason = _refresh_reason(local, remote, base)
                 if not refresh:
                     print(f"Retained: {iri} ({reason})")
                     continue
@@ -700,7 +651,7 @@ def sync_validators(
                     f"Downloaded version differs from requested/catalogue version for {iri}; retry sync"
                 )
             if local is not None:
-                refresh, reason = _refresh_reason(local, graph, base, force)
+                refresh, reason = _refresh_reason(local, graph, base)
                 if not refresh:
                     print(f"Retained: {iri} ({reason})")
                     continue

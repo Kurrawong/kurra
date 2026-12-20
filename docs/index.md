@@ -86,7 +86,8 @@ The [API reference](api/index.md) is generated from kurra's Python docstrings, s
 
 For SHACL validators, use `kurra shacl syncv` to explicitly refresh the local cache and `kurra shacl pullv IRI` to fetch
 one validator or pin a published version. Version IRIs take precedence over modification dates during sync; validators
-without versions refresh by date. Ordinary validation keeps existing cached graphs unchanged. See the
+without versions refresh on every explicit sync, regardless of dates. `listv` displays declared validator versions.
+Ordinary validation keeps existing cached graphs unchanged. See the
 [validator cache guide](api/shacl.md) and [SHACL commands](api/cli/commands/shacl.md).
 
 ## License

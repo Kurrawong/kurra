@@ -28,20 +28,17 @@ validators = list_local_validators()
 | --- | --- |
 | Published `owl:versionIRI` differs from cached version, or cache has no version | Refresh the unversioned entry, regardless of dates |
 | Published `owl:versionIRI` matches cached version | Retain the cached entry, even if the published date is newer |
-| Neither entry has `owl:versionIRI`; published `schema:dateModified` is newer | Refresh the cached entry |
-| Neither entry has `owl:versionIRI`; dates are equal or published date is older | Retain the cached entry |
+| Neither entry has `owl:versionIRI` | Refresh on every explicit sync, regardless of modification dates |
 | Previously cached version metadata disappears from publication | Retain and report the inconsistency |
-| Dates are missing, invalid or ambiguous, with no version to decide | Retain and explain why |
 | Entry is pinned to a version IRI | Retain permanently |
 
 Version IRIs are compared as identifiers. Kurra does not attempt to order version strings. A changed published version
-is authoritative even if its date is older. Date comparison supports `xsd:date`, `xsd:dateTime` and `xsd:dateTimeStamp`.
-Dates represent midnight; timezone-free values are interpreted as UTC, and timestamps with offsets are compared in UTC.
-An `xsd:dateTimeStamp` must include a timezone. Multiple distinct dates cannot be compared; multiple or invalid version
-IRIs cause that validator's sync to fail rather than fall back to dates.
+is authoritative even if its date is older. Modification dates are displayed as metadata and do not control refresh.
+Validators without version IRIs refresh even if dates are equal, older, missing, invalid or ambiguous. Multiple or invalid
+version IRIs cause that validator's sync to fail rather than discard version identity.
 
-`sync_validators(force=True)` refreshes date-only entries when dates are unchanged, missing or invalid. It does not
-override version identity, disappearing version metadata or pinned copies. An explicit `pull_validator()` of an
+`sync_validators()` always refreshes entries without version IRIs; no force option is needed. It does not override
+version identity, disappearing version metadata or pinned copies. An explicit `pull_validator()` of an
 unversioned reference fetches the published graph regardless of date or matching version, but still refuses to discard
 previously cached version metadata if publication loses it.
 
@@ -49,8 +46,12 @@ Sync prints added, refreshed, retained, pinned and failed outcomes with reasons,
 Successful changes are saved even if another validator fails; a failure raises `RuntimeError` after reporting outcomes.
 Failed downloads or inconsistent metadata preserve the previous graph. Refresh replaces the graph completely, including
 removal of constraints no longer published. Existing numeric IDs stay stable; entries removed from the remote catalogue
-remain cached. Older caches remain readable without migration. Entries with no cached comparison metadata need a
-published version IRI, an explicit pull, or a forced date-only sync to refresh.
+remain cached. Older caches remain readable without migration, and entries without cached version metadata refresh
+during the next explicit sync.
+
+`list_local_validators()` returns full version IRIs in its `version` field. The CLI's `listv` command shows a readable
+version extracted from the IRI fragment or final path component, for example `5.9`, and leaves the cell blank when no
+version IRI is declared.
 
 ### Pin a version
 

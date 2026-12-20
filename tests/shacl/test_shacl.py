@@ -138,7 +138,8 @@ def test_sync_validators(validator_service):
 
     downloaded.clear()
     assert sync_validators(http_client=client) == known_validators
-    assert downloaded == []
+    assert sorted(downloaded) == sorted(remote_validators)
+    downloaded.clear()
 
     removed_iri = "https://example.com/validator"
     with validators_cache.open("rb") as f:
@@ -149,7 +150,7 @@ def test_sync_validators(validator_service):
 
     assert set(list_local_validators()) == set(remote_validators) - {removed_iri}
     assert sync_validators(http_client=client) == known_validators
-    assert downloaded == [removed_iri]
+    assert sorted(downloaded) == sorted(remote_validators)
 
 
 @pytest.mark.parametrize("requested", [[], ["https://example.com/validator"]])
@@ -163,7 +164,7 @@ def test_sync_selected_validators(validator_service, capsys, requested):
 
     downloaded.clear()
     assert sync_validators(http_client=client, validator_iris=requested) == validators
-    assert downloaded == []
+    assert downloaded == requested
     assert "Added:" not in capsys.readouterr().out
 
 

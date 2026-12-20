@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 import typer
 from rich.table import Table
@@ -131,7 +132,7 @@ def validate_command(
     help="Lists all known SHACL validators",
 )
 def listv_command():
-    """Print a table of all known SHACL validators with ID, Name, IRI, and nested validator dependency rows."""
+    """Print cached validator IDs, names, IRIs, versions, dates and dependencies."""
     validators = list_local_validators()
     if not validators:
         console.print("No local validators found")
@@ -141,7 +142,7 @@ def listv_command():
     t.add_column("ID")
     t.add_column("Name")
     t.add_column("IRI")
-    t.add_column("Version IRI")
+    t.add_column("Version", no_wrap=True)
     t.add_column("Modified")
 
     def add_rows_with_deps(
@@ -150,11 +151,21 @@ def listv_command():
         connector: str = "",
         ancestors: frozenset[str] = frozenset(),
     ):
+        version_iri = validators[iri]["version"]
+        parsed_version = urlsplit(version_iri)
+        version = (
+            (
+                parsed_version.fragment
+                or parsed_version.path.rstrip("/").rsplit("/", 1)[-1]
+            )
+            if version_iri
+            else ""
+        )
         t.add_row(
             validators[iri]["id"],
             f"{prefix}{connector}{validators[iri]['name']}",
             iri,
-            validators[iri]["version"],
+            version,
             validators[iri]["modified"],
         )
         if iri in ancestors:
@@ -181,23 +192,11 @@ def listv_command():
 
 @app.command(
     name="syncv",
-    help="Add and refresh validators, comparing version IRIs before modification dates; pinned copies are retained",
+    help="Refresh validators when version IRIs change, or on every sync if no version IRI exists; pinned copies are retained",
 )
-def syncv_command(
-    force: Annotated[
-        bool,
-        typer.Option(
-            "--force",
-            help="Refresh date-only validators even with missing or unchanged dates; never override version identity or pinned copies",
-        ),
-    ] = False,
-):
-    """Explicitly refresh cached validators, reporting each outcome and reason.
-
-    Args:
-        force: Refresh date-only entries regardless of modification dates.
-    """
-    sync_validators(force=force)
+def syncv_command():
+    """Explicitly refresh cached validators, reporting each outcome and reason."""
+    sync_validators()
 
 
 @app.command(

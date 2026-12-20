@@ -126,7 +126,7 @@ def test_version_precedes_date(service, old_version, new_version, new_date, refr
     service.graphs[BASE] = validator(
         version=new_version, modified=new_date, constraint="new"
     )
-    shacl.sync_validators(http_client=service.client, force=True)
+    shacl.sync_validators(http_client=service.client)
     assert service.downloads == ([BASE] if refresh else [])
     assert isomorphic(cached(), service.graphs[BASE] if refresh else original)
 
@@ -142,16 +142,16 @@ def test_version_precedes_date(service, old_version, new_version, new_date, refr
         Literal("2027-02-30", datatype=XSD.date, normalize=False),
     ],
 )
-def test_date_only_retained_without_newer_typed_date(service, new_date):
+def test_no_version_refreshes_regardless_of_date(service, new_date):
     shacl.sync_validators(http_client=service.client)
     service.downloads.clear()
     service.graphs[BASE] = validator(modified=new_date, constraint="changed")
     shacl.sync_validators(http_client=service.client)
-    assert service.downloads == []
-    assert (EX.shape, SH.message, Literal("old")) in cached()
+    assert service.downloads == [BASE]
+    assert isomorphic(cached(), service.graphs[BASE])
 
 
-def test_legacy_cache_without_dates_requires_explicit_pull_or_force(service):
+def test_legacy_cache_without_dates_refreshes_and_preserves_ids(service):
     directory = Path.home() / ".kurra"
     directory.mkdir()
     dataset = Dataset()
@@ -161,8 +161,6 @@ def test_legacy_cache_without_dates_requires_explicit_pull_or_force(service):
     with (directory / "validator_ids.pkl").open("wb") as stream:
         dump({URIRef(BASE): 42}, stream)
     shacl.sync_validators(http_client=service.client)
-    assert service.downloads == []
-    shacl.sync_validators(http_client=service.client, force=True)
     assert service.downloads == [BASE]
     assert shacl.list_local_validators()[BASE]["id"] == "42"
     assert shacl.validate(Graph(), 42)[0]
@@ -171,49 +169,16 @@ def test_legacy_cache_without_dates_requires_explicit_pull_or_force(service):
     assert isomorphic(cached(), service.graphs[BASE])
 
 
-@pytest.mark.parametrize(
-    ("old_date", "new_date", "refresh"),
-    [
-        (
-            Literal("2026-01-01", datatype=XSD.date),
-            Literal("2026-01-01T01:00:00Z", datatype=XSD.dateTime),
-            True,
-        ),
-        (
-            Literal("2026-01-01T00:00:00Z", datatype=XSD.dateTime),
-            Literal("2026-01-01T01:00:00+02:00", datatype=XSD.dateTime),
-            False,
-        ),
-        (
-            Literal("2026-01-01T00:00:00", datatype=XSD.dateTime),
-            Literal("2026-01-01T00:00:01Z", datatype=XSD.dateTimeStamp),
-            True,
-        ),
-        (
-            Literal("2026-01-01", datatype=XSD.date),
-            Literal("2026-02-01T00:00:00", datatype=XSD.dateTimeStamp),
-            False,
-        ),
-    ],
-)
-def test_date_and_timestamp_comparison(service, old_date, new_date, refresh):
-    service.graphs[BASE] = validator(modified=old_date)
+def test_ambiguous_dates_refresh_and_ambiguous_versions_fail(service):
     shacl.pull_validator(BASE, http_client=service.client)
-    service.downloads.clear()
-    service.graphs[BASE] = validator(modified=new_date, constraint="new")
-    shacl.sync_validators(http_client=service.client)
-    assert service.downloads == ([BASE] if refresh else [])
-
-
-def test_ambiguous_dates_retained_and_versions_fail(service):
-    shacl.pull_validator(BASE, http_client=service.client)
-    original = cached()
     service.graphs[BASE].add(
         (URIRef(BASE), SDO.dateModified, Literal("2027-01-01", datatype=XSD.date))
     )
     service.downloads.clear()
     shacl.sync_validators(http_client=service.client)
-    assert service.downloads == []
+    assert service.downloads == [BASE]
+    assert isomorphic(cached(), service.graphs[BASE])
+    original = cached()
     service.graphs[BASE].add((URIRef(BASE), OWL.versionIRI, URIRef(BASE + "#1")))
     service.graphs[BASE].add((URIRef(BASE), OWL.versionIRI, URIRef(BASE + "#2")))
     with pytest.raises(RuntimeError, match="Failed to sync"):
@@ -238,9 +203,7 @@ def test_selected_sync_can_add_and_retain_pinned_version(service):
     assert set(shacl.list_local_validators()) == {version}
     service.graphs.clear()
     service.downloads.clear()
-    shacl.sync_validators(
-        http_client=service.client, validator_iris=[version], force=True
-    )
+    shacl.sync_validators(http_client=service.client, validator_iris=[version])
     assert service.downloads == []
 
 
@@ -250,7 +213,7 @@ def test_pinned_and_unversioned_coexist_and_pin_is_offline(service, version, cap
     pinned = shacl.pull_validator(version, http_client=service.client)
     shacl.pull_validator(BASE, http_client=service.client)
     service.graphs[BASE] = validator(version=BASE + "#2", constraint="new")
-    shacl.sync_validators(http_client=service.client, force=True)
+    shacl.sync_validators(http_client=service.client)
     assert isomorphic(cached(version), pinned)
     assert isomorphic(cached(), service.graphs[BASE])
     assert shacl.list_local_validators()[version]["name"] == "Test validator"
@@ -361,13 +324,36 @@ def test_cli_pull_sync_list_and_errors(service):
     pulled = runner.invoke(app, ["shacl", "pullv", BASE + "#1"])
     assert pulled.exit_code == 0, pulled.output
     assert "Validator available:" in pulled.output
-    synced = runner.invoke(app, ["shacl", "syncv", "--force"])
+    synced = runner.invoke(app, ["shacl", "syncv"])
     assert synced.exit_code == 0, synced.output
     assert "Added:" in synced.output and "Pinned:" in synced.output
     listing = runner.invoke(app, ["shacl", "listv"], env={"COLUMNS": "300"})
     assert listing.exit_code == 0, listing.output
-    assert "Version IRI" in listing.output and "2026-01-01" in listing.output
+    assert "Version" in listing.output and "2026-01-01" in listing.output
     failure = runner.invoke(app, ["shacl", "pullv", BASE + "#missing"])
     assert failure.exit_code != 0 and "unavailable" in failure.output
     assert "Traceback" not in failure.output
     assert runner.invoke(app, ["shacl", "pullv", "relative"]).exit_code != 0
+
+
+@pytest.mark.parametrize("version", [BASE + "#1.2.3", BASE + "/1.2.3"])
+def test_listv_displays_readable_declared_version(service, version):
+    service.graphs[BASE] = validator(version=version)
+    shacl.pull_validator(BASE, http_client=service.client)
+    result = CliRunner().invoke(app, ["shacl", "listv"], env={"COLUMNS": "160"})
+    assert result.exit_code == 0, result.output
+    assert "Version" in result.output and "1.2.3" in result.output
+    assert version not in result.output
+    assert shacl.list_local_validators()[BASE]["version"] == version
+
+
+def test_syncv_refreshes_no_version_by_default_and_rejects_force(service):
+    runner = CliRunner()
+    assert runner.invoke(app, ["shacl", "syncv"]).exit_code == 0
+    service.graphs[BASE] = validator(modified=None, constraint="changed")
+    result = runner.invoke(app, ["shacl", "syncv"])
+    assert result.exit_code == 0, result.output
+    assert "Refreshed:" in result.output
+    assert isomorphic(cached(), service.graphs[BASE])
+    assert runner.invoke(app, ["shacl", "syncv", "--force"]).exit_code != 0
+    assert "--force" not in runner.invoke(app, ["shacl", "syncv", "--help"]).output

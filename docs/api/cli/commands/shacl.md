@@ -20,25 +20,26 @@ Missing paths and malformed URLs produce usage errors without application traceb
 ```shell
 kurra shacl listv
 kurra shacl syncv
-kurra shacl syncv --force
 kurra shacl pullv https://linked.data.gov.au/def/vocpub/validator
 kurra shacl pullv https://linked.data.gov.au/def/vocpub/validator/5.9
 kurra shacl validate vocabulary.ttl -s https://linked.data.gov.au/def/vocpub/validator/5.9
 ```
 
-`listv` shows cached IDs, names, imports, version IRIs and modification dates without contacting Semantic Background.
-Numeric IDs remain stable as other validators are added or refreshed.
+`listv` shows cached IDs, names, imports, versions and modification dates without contacting Semantic Background.
+The Version column displays the fragment or final path component of the declared version IRI, for example `5.9`.
+Validators without a version IRI have a blank Version cell. Numeric IDs remain stable as other validators are added
+or refreshed. The Python listing retains the full version IRI.
 
 `syncv` explicitly adds missing validators and refreshes unversioned cached entries. **Version IRIs take precedence over
 dates**: a different published `owl:versionIRI` refreshes the graph, while an identical version retains it even if its
-date changed. If neither the published nor cached validator has a version IRI, a newer `schema:dateModified` triggers
-refresh. Missing, invalid or ambiguous dates retain the cache. Disappearing version metadata also retains the cache.
+date changed. If neither the published nor cached validator has a version IRI, every explicit sync refreshes it,
+regardless of whether dates are unchanged, older, missing, invalid or ambiguous. Disappearing version metadata retains
+the cache.
 Each added, refreshed, retained, pinned or failed outcome includes a reason. Failures produce a nonzero exit status;
 successful updates are still saved, while failed entries retain their previous graphs.
 
-`syncv --force` refreshes date-only validators even when dates are missing or unchanged. It never overrides version
-identity or replaces a pinned copy. Normal validation never refreshes existing entries: it only fetches the requested
-reference when missing.
+`syncv` has no force option. It never overrides version identity or replaces a pinned copy. Normal validation never
+refreshes existing entries: it only fetches the requested reference when missing.
 
 `pullv IRI` explicitly fetches one validator. An unversioned pull fetches the currently published graph regardless of
 date or matching version; it still refuses to discard cached version metadata if publication loses it. A versioned
