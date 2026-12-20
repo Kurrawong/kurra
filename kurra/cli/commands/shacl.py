@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 import typer
 from rich.table import Table
@@ -131,9 +132,9 @@ def validate_command(
     help="Lists all known SHACL validators",
 )
 def listv_command():
-    """Print a table of all known SHACL validators with ID, Name, IRI, and nested validator dependency rows."""
+    """Print cached validator IDs, names, IRIs, versions, dates and dependencies."""
     validators = list_local_validators()
-    if validators is None:
+    if not validators:
         console.print("No local validators found")
         return
 
@@ -141,11 +142,34 @@ def listv_command():
     t.add_column("ID")
     t.add_column("Name")
     t.add_column("IRI")
+    t.add_column("Version", no_wrap=True)
+    t.add_column("Modified")
 
-    def add_rows_with_deps(iri: str, prefix: str = "", connector: str = ""):
-        t.add_row(
-            validators[iri]["id"], f"{prefix}{connector}{validators[iri]['name']}", iri
+    def add_rows_with_deps(
+        iri: str,
+        prefix: str = "",
+        connector: str = "",
+        ancestors: frozenset[str] = frozenset(),
+    ):
+        version_iri = validators[iri]["version"]
+        parsed_version = urlsplit(version_iri)
+        version = (
+            (
+                parsed_version.fragment
+                or parsed_version.path.rstrip("/").rsplit("/", 1)[-1]
+            )
+            if version_iri
+            else ""
         )
+        t.add_row(
+            validators[iri]["id"],
+            f"{prefix}{connector}{validators[iri]['name']}",
+            iri,
+            version,
+            validators[iri]["modified"],
+        )
+        if iri in ancestors:
+            return
 
         children = [
             child for child in validators[iri]["imports"] if child in validators
@@ -157,6 +181,7 @@ def listv_command():
                 prefix
                 + ("    " if connector == "└── " else "│   " if connector else ""),
                 "└── " if last else "├── ",
+                ancestors | {iri},
             )
 
     for iri in validators:
@@ -167,13 +192,29 @@ def listv_command():
 
 @app.command(
     name="syncv",
-    help="Synchronizes SHACL validators",
+    help="Refresh validators when version IRIs change, or on every sync if no version IRI exists; pinned copies are retained",
 )
 def syncv_command():
-    """Refresh the local SHACL validator cache from the KurrawongAI Semantic Background."""
+    """Explicitly refresh cached validators, reporting each outcome and reason."""
     sync_validators()
 
-    console.print("Synchronizing SHACL validators")
+
+@app.command(
+    name="pullv",
+    help="Explicitly pull one validator IRI; versioned references create immutable pinned copies",
+)
+def pullv_command(
+    iri: Annotated[
+        str, typer.Argument(help="Unversioned or versioned HTTP(S) validator IRI")
+    ],
+):
+    """Fetch one validator, verifying any requested version before caching it.
+
+    Args:
+        iri: The validator IRI. Quote fragment IRIs in the shell.
+    """
+    graph = kurra.shacl.pull_validator(iri)
+    console.print(f"Validator available: {graph.identifier} ({len(graph)} triples)")
 
 
 @app.command(

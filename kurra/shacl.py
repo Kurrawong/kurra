@@ -1,5 +1,6 @@
 """SHACL functions."""
 
+import json
 import warnings
 from collections.abc import Sequence
 from datetime import datetime
@@ -7,7 +8,9 @@ from importlib.metadata import version
 from pathlib import Path
 from pickle import dump, load
 from random import choice
+from tempfile import NamedTemporaryFile
 from typing import Literal, overload
+from urllib.parse import urlsplit
 
 import httpx2
 from pyshacl import validate as v
@@ -23,6 +26,146 @@ from kurra.sparql import query
 from kurra.utils import GraphInput, load_graph, make_httpx_client
 
 EX = Namespace("http://example.com/")
+SEMBACK_SPARQL_ENDPOINT = "https://fuseki.dev.kurrawong.ai/semback/sparql"
+
+
+def _cached_validators() -> Dataset:
+    path = Path.home() / ".kurra" / "validators.pkl"
+    return _load_pickle(path) if path.is_file() else Dataset()
+
+
+def _cached_graph(dataset: Dataset, iri: str) -> Graph | None:
+    return next((g for g in dataset.graphs() if str(g.identifier) == iri), None)
+
+
+def _metadata_subject(graph: Graph, iri: str) -> URIRef:
+    # Pinned copies retain the original graph's metadata subject.
+    subjects = list(graph.subjects(OWL.versionIRI, URIRef(iri)))
+    return subjects[0] if len(subjects) == 1 else URIRef(iri)
+
+
+def _version_iri(graph: Graph, iri: str) -> str | None:
+    values = set(graph.objects(_metadata_subject(graph, iri), OWL.versionIRI))
+    if not values:
+        return None
+    if len(values) != 1 or not isinstance(next(iter(values)), URIRef):
+        raise ValueError(f"Invalid or ambiguous owl:versionIRI for {iri}")
+    return str(next(iter(values)))
+
+
+def _remote_validators(client: httpx2.Client) -> dict[str, Graph]:
+    response = query(
+        SEMBACK_SPARQL_ENDPOINT,
+        """
+        PREFIX schema: <https://schema.org/>
+        PREFIX owl: <http://www.w3.org/2002/07/owl#>
+        SELECT ?p ?modified ?version WHERE {
+            <https://data.kurrawong.ai/sb/validators> schema:hasPart ?p .
+            OPTIONAL { GRAPH ?p { ?p schema:dateModified ?modified } }
+            OPTIONAL { GRAPH ?p { ?p owl:versionIRI ?version } }
+        }
+        """,
+        http_client=client,
+        return_format="original",
+    )
+    catalogue = {}
+    for row in json.loads(response)["results"]["bindings"]:
+        iri = row["p"]["value"]
+        graph = catalogue.setdefault(iri, Graph(identifier=URIRef(iri)))
+        for key, predicate in (
+            ("version", OWL.versionIRI),
+            ("modified", SDO.dateModified),
+        ):
+            if key in row:
+                binding = row[key]
+                value = (
+                    URIRef(binding["value"])
+                    if binding["type"] == "uri"
+                    else RDFLiteral(
+                        binding["value"],
+                        datatype=binding.get("datatype"),
+                        lang=binding.get("xml:lang"),
+                    )
+                )
+                graph.add((URIRef(iri), predicate, value))
+    return catalogue
+
+
+def _resolve_validator_iri(iri: str, catalogue: dict[str, Graph]) -> tuple[str, bool]:
+    """Resolve a reference to its catalogue graph and whether it is pinned."""
+    if iri in catalogue:
+        return iri, False
+    matches = [
+        base
+        for base, graph in catalogue.items()
+        if (URIRef(base), OWL.versionIRI, URIRef(iri)) in graph
+    ]
+    if len(matches) == 1:
+        return matches[0], True
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous validator version: {iri}")
+    base, separator, fragment = iri.partition("#")
+    if separator and fragment:
+        # Some unversioned identifiers (notably SHACL-SHACL) end in '#'.
+        for candidate in (base, base + "#"):
+            if candidate in catalogue:
+                raise ValueError(f"Requested validator version is unavailable: {iri}")
+    raise ValueError(f"Validator not in remote catalogue: {iri}")
+
+
+def _download_validator(base: str, client: httpx2.Client) -> Graph:
+    graph = gsp_get(SEMBACK_SPARQL_ENDPOINT, base, http_client=client)
+    if not isinstance(graph, Graph) or not len(graph):
+        raise RuntimeError(
+            f"The graph {base} was not obtained from {SEMBACK_SPARQL_ENDPOINT}"
+        )
+    return graph
+
+
+def _write_validator_cache(dataset: Dataset) -> None:
+    directory = Path.home() / ".kurra"
+    directory.mkdir(exist_ok=True)
+    ids_path = directory / "validator_ids.pkl"
+    ids = _load_pickle(ids_path) if ids_path.is_file() else {}
+    next_id = max(ids.values(), default=0) + 1
+    for graph in sorted(dataset.graphs(), key=lambda g: str(g.identifier)):
+        if graph.identifier == dataset.default_graph.identifier:
+            continue
+        if graph.identifier not in ids:
+            ids[graph.identifier] = next_id
+            next_id += 1
+    # Publish IDs first: extra IDs are harmless if the dataset replacement fails.
+    for name, value in (("validator_ids.pkl", ids), ("validators.pkl", dataset)):
+        temporary_path = None
+        try:
+            with NamedTemporaryFile(dir=directory, delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                dump(value, temporary)
+            temporary_path.replace(directory / name)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+
+def _store_validator(dataset: Dataset, iri: str, graph: Graph) -> None:
+    dataset.remove_graph(URIRef(iri))
+    target = dataset.graph(URIRef(iri))
+    target += graph
+
+
+def _refresh_reason(local: Graph, remote: Graph, iri: str) -> tuple[bool, str]:
+    local_version = _version_iri(local, iri)
+    remote_version = _version_iri(remote, iri)
+    if local_version == iri:
+        return False, "pinned version"
+    if remote_version is not None:
+        return (
+            remote_version != local_version,
+            "version changed" if remote_version != local_version else "same version",
+        )
+    if local_version is not None:
+        return False, "published version metadata disappeared"
+    return True, "no version IRI; refresh regardless of modification date"
 
 
 class SH12(DefinedNamespace):
@@ -324,56 +467,10 @@ def validate(
             requested via return_type.
 
     Raises:
-        ValueError: If a given local validator ID is out of range.
+        ValueError: If a local validator ID or requested version is unavailable.
         RuntimeError: If the shapes graph cannot be resolved, locally or from the Semantic Background.
     """
-    kurra_cache = Path().home() / ".kurra"
-    validators_cache = kurra_cache / "validators.pkl"
-
-    shapes_graph = None
-
-    def _get_shapes_from_iri(iri: str) -> Graph | None:
-        if not validators_cache.is_file():
-            return None
-        cached: Dataset = _load_pickle(validators_cache)
-        identifier = URIRef(iri)
-        return next(
-            (graph for graph in cached.graphs() if graph.identifier == identifier),
-            None,
-        )
-
-    def _get_shapes_from_id(id: str | int):
-        id = int(id)
-        local_validators = list_local_validators()
-        max = len(local_validators.keys())
-        if id < 0 or id > max:
-            raise ValueError(f"shacl graph id value out of range. Must be <= {max}")
-        for k, x in local_validators.items():
-            if int(x["id"]) == id:
-                cv = _load_pickle(validators_cache)
-                return cv.graph(URIRef(k))
-
-    # Try and resolve a validator IRI or string ID to a graph
-    if isinstance(shacl, str):
-        if shacl.startswith("http"):
-            shapes_graph = _get_shapes_from_iri(shacl)
-        elif shacl.isnumeric():
-            shapes_graph = _get_shapes_from_id(shacl)
-        else:
-            shapes_graph = get_validator_graph(shacl)
-
-    # Try and resolve an int validator ID to a graph
-    elif isinstance(shacl, int):
-        shapes_graph = _get_shapes_from_id(shacl)
-
-    # Try and load the file/URL/path directly - Path
-    else:
-        shapes_graph = get_validator_graph(shacl)
-
-    # If the shapes graph is not loaded and is online iri, try updating validators from the Semantic Background and try again
-    if shapes_graph is None and isinstance(shacl, str) and shacl.startswith("http"):
-        sync_validators()
-        shapes_graph = _get_shapes_from_iri(shacl)
+    shapes_graph = get_validator_graph(shacl)
 
     if shapes_graph is None:
         raise RuntimeError(f"Not able to load shapes graph: {shacl}")
@@ -437,11 +534,14 @@ def validate(
     return tuple(result)
 
 
-def list_local_validators() -> dict[str, dict[str, int]] | None:
+def list_local_validators() -> dict[str, dict[str, str | list[str]]]:
     """List the SHACL validators cached locally, without contacting the Semantic Background.
 
     Returns:
-        A dict keyed by validator IRI, each value holding `id`, `name`, and `imports` (a list of imported validator IRIs). Empty if nothing is cached yet.
+        A dict keyed by validator IRI, each value holding `id`, `name`, `imports`,
+        `version`, and `modified`. Missing metadata is represented by an empty
+        string. Empty if nothing is cached yet. Numeric IDs remain stable as
+        validators are added or refreshed.
     """
     kurra_cache = Path().home() / ".kurra"
     validators_cache = kurra_cache / "validators.pkl"
@@ -461,19 +561,25 @@ def list_local_validators() -> dict[str, dict[str, int]] | None:
 
         for validator_iri in sorted(validator_iris):
             validator_id = validator_ids[validator_iri]
-            validator_name = load_graph(cv.graph(validator_iri)).value(
-                subject=validator_iri, predicate=SDO.name
-            )
+            graph = cv.graph(validator_iri)
+            subject = _metadata_subject(graph, str(validator_iri))
+            validator_name = graph.value(subject=subject, predicate=SDO.name)
             validator_imports = [
                 str(obj)
                 for obj in load_graph(cv.graph(validator_iri)).objects(
-                    subject=validator_iri, predicate=OWL.imports
+                    subject=subject, predicate=OWL.imports
                 )
             ]
             local_validators[str(validator_iri)] = {
                 "name": str(validator_name),
                 "id": str(validator_id),
                 "imports": validator_imports,
+                "version": ", ".join(
+                    sorted(str(x) for x in graph.objects(subject, OWL.versionIRI))
+                ),
+                "modified": ", ".join(
+                    sorted(str(x) for x in graph.objects(subject, SDO.dateModified))
+                ),
             }
 
         return local_validators
@@ -485,103 +591,146 @@ def sync_validators(
     http_client: httpx2.Client | None = None,
     validator_iris: list[str] | None = None,
 ) -> dict[str, dict[str, str | list[str]]]:
-    """Refresh the local SHACL validator cache from the Semantic Background, downloading any validators not already cached locally.
+    """Explicitly add and refresh Semantic Background validators in the local cache.
+
+    Published version IRIs take precedence over modification dates: a changed
+    version refreshes the unversioned entry, and an unchanged version retains it.
+    Without version IRIs on either side, every explicit sync refreshes the graph,
+    regardless of modification dates. Disappearing version metadata retains the
+    cached graph. Version-pinned entries are never replaced.
 
     Args:
-        http_client: An optional HTTPX client to contain credentials if needed to access a SPARQL endpoint as context. If not given, a client with a 30-second timeout is created for listing and downloading validators.
-        validator_iris: Only cache these validator IRIs from the remote catalogue when supplied. An empty list downloads nothing; None syncs all validators. Existing cached validators are retained.
+        http_client: Optional client, including credentials. Otherwise a client
+            with a 30-second timeout is created.
+        validator_iris: Restrict sync to these references. An empty list syncs
+            nothing; None syncs the whole remote catalogue. Other local entries
+            are retained, including validators removed from the catalogue.
 
     Returns:
-        The refreshed local validator listing, in the same form as `list_local_validators`.
+        The local listing, as returned by `list_local_validators`. Prints each
+        outcome (added, refreshed, retained, pinned, or failed) and its reason.
 
     Raises:
-        NotImplementedError: If the Semantic Background's validator set is not yet available.
-        RuntimeError: If a validator's graph could not be fetched from the SPARQL endpoint.
+        RuntimeError: If one or more validators fail to sync. Successful changes
+            are saved, and failed entries retain their previous cached graph.
     """
     if http_client is None:
         with make_httpx_client() as client:
             return sync_validators(http_client=client, validator_iris=validator_iris)
 
-    kurra_cache = Path().home() / ".kurra"
-    validators_cache = kurra_cache / "validators.pkl"
-    validator_ids_cache = kurra_cache / "validator_ids.pkl"
-    semback_sparql_endpoint = "https://fuseki.dev.kurrawong.ai/semback/sparql"
-
-    # get list of remote validators
-    q = """
-        PREFIX schema: <https://schema.org/>
-
-        SELECT *
-        WHERE {
-          <https://data.kurrawong.ai/sb/validators> schema:hasPart ?p
-        }
-        """
-    r = query(
-        semback_sparql_endpoint,
-        q,
-        http_client=http_client,
-        return_format="python",
-        return_bindings_only=True,
-    )
-
-    remote_validators = [row["p"] for row in r]
-
-    # get list of local validators
-    local_validators = list_local_validators()
-
-    # diff the lists
-    unknown_validators = list(set(remote_validators) - set(local_validators.keys()))
+    catalogue = _remote_validators(http_client)
+    dataset = _cached_validators()
+    requested = set(catalogue if validator_iris is None else validator_iris)
     if validator_iris is not None:
-        requested_validators = set(validator_iris)
-        unknown_validators = [
-            iri for iri in unknown_validators if iri in requested_validators
-        ]
-        print(
-            f"Syncing only the {len(requested_validators)} requested validators; "
-            f"{len(unknown_validators)} will be cached"
+        print(f"Syncing only the {len(requested)} requested validators")
+
+    changed = False
+    failures = []
+    for iri in sorted(requested):
+        local = _cached_graph(dataset, iri)
+        try:
+            if local is not None and _version_iri(local, iri) == iri:
+                print(f"Pinned: {iri} (never replaced)")
+                continue
+            if iri not in catalogue:
+                # Exact pinned references can be requested independently of the catalogue keys.
+                base, pinned = _resolve_validator_iri(iri, catalogue)
+            else:
+                base, pinned = iri, False
+            remote = catalogue[base]
+            reason = "not cached"
+            if local is not None:
+                refresh, reason = _refresh_reason(local, remote, base)
+                if not refresh:
+                    print(f"Retained: {iri} ({reason})")
+                    continue
+            graph = _download_validator(base, http_client)
+            expected_version = iri if pinned else _version_iri(remote, base)
+            if _version_iri(graph, base) != expected_version:
+                raise ValueError(
+                    f"Downloaded version differs from requested/catalogue version for {iri}; retry sync"
+                )
+            if local is not None:
+                refresh, reason = _refresh_reason(local, graph, base)
+                if not refresh:
+                    print(f"Retained: {iri} ({reason})")
+                    continue
+            _store_validator(dataset, iri, graph)
+            changed = True
+            print(f"{'Refreshed' if local is not None else 'Added'}: {iri} ({reason})")
+        except Exception as exc:
+            failures.append(iri)
+            print(f"Failed: {iri} ({exc}); previous cache retained")
+
+    if validator_iris is None:
+        for graph in dataset.graphs():
+            iri = str(graph.identifier)
+            if (
+                graph.identifier != dataset.default_graph.identifier
+                and iri not in requested
+            ):
+                print(
+                    f"{'Pinned' if _version_iri(graph, iri) == iri else 'Retained'}: {iri} (not in remote catalogue)"
+                )
+    if changed:
+        _write_validator_cache(dataset)
+    if failures:
+        raise RuntimeError(
+            f"Failed to sync {len(failures)} validator(s): {', '.join(failures)}"
         )
-        for iri in sorted(requested_validators - set(remote_validators)):
-            print(f"Validator not in remote catalogue, skipping: {iri}")
+    return list_local_validators()
 
-    # prepare to cache
-    if len(unknown_validators) > 0:
-        print(f"Caching {len(unknown_validators)} validators not yet cached locally")
-        if not kurra_cache.exists():
-            Path(kurra_cache).mkdir()
 
-        # get & add unknown remote validators to local
-        if validators_cache.exists():
-            d = _load_pickle(validators_cache)
-        else:
-            d = Dataset()
+def pull_validator(iri: str, http_client: httpx2.Client | None = None) -> Graph:
+    """Explicitly fetch one validator by unversioned or versioned IRI.
 
-        for v in unknown_validators:
-            g = gsp_get(semback_sparql_endpoint, v, http_client=http_client)
-            if g == 422:
-                raise NotImplementedError(
-                    "The KurrawongAI Semantic Background set of validators is not available yet."
-                )
-            if not isinstance(g, Graph):
-                raise RuntimeError(
-                    f"The graph {v} was not obtained from the SPARQL Endpoint {semback_sparql_endpoint}"
-                )
-            d.add_graph(g)
-            print(f"Caching validator {g.identifier}")
+    An unversioned pull fetches the currently published graph even if its date
+    is missing or unchanged. A pinned pull checks the declared owl:versionIRI
+    before caching a separate immutable copy. An already cached pinned copy is
+    returned without network access. Historical versions no longer published
+    by Semantic Background cannot be fetched, but cached copies remain usable.
 
-        with open(validators_cache, "wb") as f:
-            dump(d, f)
+    Args:
+        iri: An HTTP(S) validator IRI. Fragment versions resolve through their
+            unversioned named graph; path versions use the catalogue's
+            owl:versionIRI relationship. Unversioned trailing '#' is preserved.
+        http_client: Optional HTTP client; a 30-second client is created otherwise.
 
-        validator_ids = {}
-        for i, v in enumerate(sorted([x.identifier for x in d.graphs()])):
-            validator_ids[v] = i + 1
+    Returns:
+        The shapes graph, identified by the requested IRI.
 
-        with open(validator_ids_cache, "wb") as f2:
-            print("Dumping validator IDs")
-            dump(validator_ids, f2)
-
-    local_validators = list_local_validators()
-
-    return local_validators
+    Raises:
+        ValueError: If the IRI is invalid, unknown, ambiguous, or the requested
+            version is not currently available. Existing pinned entries are
+            never replaced, and an unversioned pull cannot discard a previously
+            declared version when published version metadata disappears.
+        RuntimeError: If the graph cannot be downloaded. The previous cache is
+            retained on any fetch or metadata failure.
+    """
+    parts = urlsplit(iri)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("Validator IRI must be an absolute HTTP(S) IRI")
+    dataset = _cached_validators()
+    local = _cached_graph(dataset, iri)
+    if local is not None and _version_iri(local, iri) == iri:
+        return local
+    if http_client is None:
+        with make_httpx_client() as client:
+            return pull_validator(iri, http_client=client)
+    catalogue = _remote_validators(http_client)
+    base, pinned = _resolve_validator_iri(iri, catalogue)
+    graph = _download_validator(base, http_client)
+    expected = iri if pinned else _version_iri(catalogue[base], base)
+    actual = _version_iri(graph, base)
+    if actual != expected:
+        raise ValueError(
+            f"Downloaded version differs from requested/catalogue version for {iri}"
+        )
+    if local is not None and _version_iri(local, iri) and not actual:
+        raise ValueError(f"Published version metadata disappeared for {iri}")
+    _store_validator(dataset, iri, graph)
+    _write_validator_cache(dataset)
+    return dataset.graph(URIRef(iri))
 
 
 def get_validator_graph(
@@ -590,7 +739,9 @@ def get_validator_graph(
     """Resolve a validator reference to its shapes graph.
 
     Args:
-        graph_or_file_or_url_or_id: A Graph, RDF file path, local validator ID, or path/URL string.
+        graph_or_file_or_url_or_id: A Graph, RDF file path, local validator ID,
+            or validator IRI. Cached IRIs are used without refreshing; missing
+            IRIs are fetched through `pull_validator`.
 
     Returns:
         The resolved shapes Graph, or None if it could not be resolved.
@@ -604,7 +755,9 @@ def get_validator_graph(
         isinstance(graph_or_file_or_url_or_id, str)
         and graph_or_file_or_url_or_id.isdigit()
     ):
-        validator_ids = _load_pickle(validator_ids_cache)
+        validator_ids = (
+            _load_pickle(validator_ids_cache) if validator_ids_cache.is_file() else {}
+        )
         validator_iris = [
             key
             for key, value in validator_ids.items()
@@ -617,10 +770,22 @@ def get_validator_graph(
 
         cv = _load_pickle(validators_cache)
         cv: Dataset
-        return cv.graph(URIRef(validator_iris[0]))
+        graph = _cached_graph(cv, str(validator_iris[0]))
+        if graph is None:
+            raise ValueError(
+                f"Could not find validator for {graph_or_file_or_url_or_id}"
+            )
+        return graph
 
     # cater for CLI making paths strings
     if isinstance(graph_or_file_or_url_or_id, str):
+        if graph_or_file_or_url_or_id.startswith(("http://", "https://")):
+            cached = _cached_graph(_cached_validators(), graph_or_file_or_url_or_id)
+            return (
+                cached
+                if cached is not None
+                else pull_validator(graph_or_file_or_url_or_id)
+            )
         if Path(graph_or_file_or_url_or_id).exists():
             return load_graph(Path(graph_or_file_or_url_or_id))
 
@@ -631,27 +796,22 @@ def get_validator_graph(
 
 
 def check_validator_known(validator_iri: str) -> bool:
-    """Check whether a validator identified by IRI is known either locally or via the Semantic Background. If not found locally the cache is synced to the Semantic Background for a recheck.
+    """Check a validator IRI locally, fetching only that reference if missing.
 
     Args:
         validator_iri: The IRI of the validator to check.
 
     Returns:
-        True if the validator is known, either locally or after syncing from the Semantic Background.
+        True if cached or successfully fetched from Semantic Background. False
+        for unknown or unavailable versions. Network failures propagate.
     """
-    local_validators = list_local_validators()
-    for local_validator in local_validators.keys():
-        if validator_iri == local_validator:
-            return True
-
-    sync_validators()
-
-    local_validators = list_local_validators()
-    for local_validator in local_validators.keys():
-        if validator_iri == local_validator:
-            return True
-
-    return False
+    if _cached_graph(_cached_validators(), validator_iri) is not None:
+        return True
+    try:
+        pull_validator(validator_iri)
+    except ValueError:
+        return False
+    return True
 
 
 def infer(
